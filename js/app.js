@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.1';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.1';
-import { GH, Conflict } from './github.js?v=1.3.1';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.2';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.2';
+import { GH, Conflict } from './github.js?v=1.3.2';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -23,7 +23,7 @@ const VIEWS = {
   all: { t: 'ใบรับจดแจ้งทั้งหมด', ic: 'list', d: 'ทุกใบที่ยังตรวจอยู่ (ไม่รวมที่ยกเลิกการนำเข้า)' },
   expired: { t: 'หมดอายุแล้ว', ic: 'x', d: 'เลยวันที่ “ให้ใช้ได้จนถึง” แล้ว' },
   soon: { t: 'ใกล้หมดอายุ', ic: 'clock', d: 'จะหมดอายุภายในจำนวนวันที่ตั้งไว้' },
-  verified: { t: 'ตรวจสอบแล้ว', ic: 'shield', d: 'ตรวจกับเว็บ อย. แล้ว: สถานะ “อนุมัติ” และสถานที่ “คงอยู่” = ต่ออายุแล้ว แต่ยังไม่ได้โหลดใบใหม่มา · เอาใบใหม่ทับไฟล์เดิมแล้วกด “update FDA” ใบจะกลับไปแยกตามวันหมดอายุเอง และเก็บไว้ในประวัติด้านล่าง' },
+  verified: { t: 'ตรวจสอบแล้ว', ic: 'shield', d: 'ตรวจกับเว็บ อย. แล้ว: สถานะ “อนุมัติ” (สถานที่ คงอยู่ หรือ unknown) = ต่ออายุแล้ว แต่ยังไม่ได้โหลดใบใหม่มา · เอาใบใหม่ทับไฟล์เดิมแล้วกด “update FDA” ใบจะกลับไปแยกตามวันหมดอายุเอง และเก็บไว้ในประวัติด้านล่าง' },
   ok: { t: 'ยังใช้ได้', ic: 'check', d: 'ยังไม่หมดอายุ' },
   review: { t: 'ต้องตรวจสอบ', ic: 'eye', d: 'อ่านข้อมูลจากไฟล์ได้ไม่ครบ หรือไฟล์ไม่ใช่ใบรับจดแจ้ง ควรเปิดไฟล์ดูอีกครั้ง' },
   cancelled: { t: 'ยกเลิกการนำเข้า', ic: 'ban', d: 'ไม่ตรวจวันหมดอายุและไม่แจ้งเตือน · ติ๊กเลือกแล้วกด “นำกลับมาตรวจ” ได้ทุกเมื่อ' },
@@ -320,7 +320,7 @@ function askCancel(certs, on) {
 }
 
 // ---------- ตรวจสถานะกับ อย. (เบื้องหลัง: workflow verify.yml ของ repo ข้อมูลค้นทีละเลขที่ cosmetica.fda.moph.go.th) ----------
-// อนุมัติ + สถานที่คงอยู่ → "ตรวจสอบแล้ว" · สิ้นอายุ/ยกเลิก → "ยกเลิกการนำเข้า" (verify.py เขียน cancelled.json) · ไม่พบ → อยู่ที่เดิม
+// อนุมัติ (สถานที่ คงอยู่ หรือ unknown) → "ตรวจสอบแล้ว" · สิ้นอายุ/ยกเลิก → "ยกเลิกการนำเข้า" (verify.py เขียน cancelled.json) · ไม่พบ → อยู่ที่เดิม
 const vPending = c => !!(S.vjob && c.number && S.vjob.numbers.includes(c.number));
 function askVerify(certs) {
   if (!certs.length) return;
@@ -330,7 +330,7 @@ function askVerify(certs) {
   const mins = Math.max(1, Math.ceil(ok.length * 3 / 60));
   openModal(`<h2>${icon('shield')} ตรวจสถานะกับ อย. ${ok.length} ใบ?</h2>
     <p>ระบบจะค้นเลขที่ทีละใบในเว็บ อย. (ค้นจากเลขที่แจ้ง) <b>เบื้องหลัง</b> — ใช้เวลาราว ${mins} นาที ปิดหน้านี้หรือทำอย่างอื่นต่อได้เลย</p>
-    <ul class="clist"><li><b class="tgood">อนุมัติ + สถานที่คงอยู่</b> → ย้ายไป “ตรวจสอบแล้ว” (ต่ออายุแล้ว รอโหลดใบใหม่)</li>
+    <ul class="clist"><li><b class="tgood">อนุมัติ</b> (สถานที่ คงอยู่ หรือ unknown) → ย้ายไป “ตรวจสอบแล้ว” (ต่ออายุแล้ว รอโหลดใบใหม่)</li>
     <li><b class="tbad">สิ้นอายุ / ยกเลิก / เพิกถอน</b> → ย้ายไป “ยกเลิกการนำเข้า”</li>
     <li><span class="mute">ไม่พบในเว็บ อย. → อยู่ที่เดิม</span></li></ul>
     ${no ? `<p class="mute small">ข้าม ${no} ใบที่ไม่มีเลขที่</p>` : ''}
@@ -419,7 +419,7 @@ function demoVerify(k) {
 }
 function vNote(c) {
   const v = verOf(c); if (!v) return '';
-  const t = { active: 'อนุมัติ · สถานที่คงอยู่ = ต่ออายุแล้ว (รอโหลดใบใหม่มาทับไฟล์เดิม)', inactive: `${v.status} · สถานที่ ${v.location} = ไม่มีการต่ออายุ`,
+  const t = { active: `อนุมัติ · สถานที่ ${v.location === 'ไม่ระบุ' ? 'unknown' : v.location} = ต่ออายุแล้ว (รอโหลดใบใหม่มาทับไฟล์เดิม)`, inactive: `${v.status} · สถานที่ ${v.location} = ไม่มีการต่ออายุ`,
     notfound: 'ไม่พบเลขนี้ในเว็บ อย.', unclear: `${v.status} · สถานที่ ${v.location} — ผลไม่ชัด ควรเปิดดูในเว็บ อย.`, error: 'เว็บ อย. ไม่ตอบ ลองตรวจใหม่' }[v.result] || '';
   return `<div class="note ${v.result === 'active' ? 'ver' : v.result === 'inactive' ? '' : 'warn'}">${icon('shield')} ตรวจกับ อย. เมื่อ ${esc(when(v.at))} โดย ${esc(v.by || '-')}: ${esc(t)}</div>`;
 }

@@ -1,6 +1,6 @@
 // Shared helpers: escaping, Thai dates, storage, base64, password-based encryption.
-export const VERSION = '1.3.1';
-export const BUILT = '2026-12-08T10:43:13Z';  // เวลาที่อัปเดตเวอร์ชันนี้ (bump.py เขียนให้)
+export const VERSION = '1.3.2';
+export const BUILT = '2026-12-08T10:48:24Z';  // เวลาที่อัปเดตเวอร์ชันนี้ (bump.py เขียนให้)
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
