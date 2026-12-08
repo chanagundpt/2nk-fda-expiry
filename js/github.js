@@ -1,5 +1,5 @@
 // Thin GitHub REST client used as the data store: JSON files and slip images live in a private repo.
-import { b64ToUtf8, utf8ToB64, bytesToB64, b64ToBytes } from './util.js?v=1.3.0';
+import { b64ToUtf8, utf8ToB64, bytesToB64, b64ToBytes } from './util.js?v=1.3.1';
 
 export class Conflict extends Error { }
 export class RateLimit extends Error { constructor(wait) { super('GitHub จำกัดความเร็วชั่วคราว'); this.wait = wait; } }
@@ -31,8 +31,8 @@ export class GH {
     const j = await r.json(); return Array.isArray(j) ? j.map(f => ({ name: f.name, sha: f.sha, size: f.size })) : [];
   }
   // -> {text, sha} or null
-  async getText(owner, repo, path) {
-    const r = await this.req('GET', `/repos/${owner}/${repo}/contents/${encodeURI(path)}`);
+  async getText(owner, repo, path, ref) {
+    const r = await this.req('GET', `/repos/${owner}/${repo}/contents/${encodeURI(path)}${ref ? '?ref=' + encodeURIComponent(ref) : ''}`);
     if (r.status === 404) return null;
     if (!r.ok) throw new Error('อ่านไฟล์ไม่สำเร็จ ' + r.status);
     const j = await r.json();

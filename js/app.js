@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.0';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.0';
-import { GH, Conflict } from './github.js?v=1.3.0';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.1';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.1';
+import { GH, Conflict } from './github.js?v=1.3.1';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -23,7 +23,7 @@ const VIEWS = {
   all: { t: 'ใบรับจดแจ้งทั้งหมด', ic: 'list', d: 'ทุกใบที่ยังตรวจอยู่ (ไม่รวมที่ยกเลิกการนำเข้า)' },
   expired: { t: 'หมดอายุแล้ว', ic: 'x', d: 'เลยวันที่ “ให้ใช้ได้จนถึง” แล้ว' },
   soon: { t: 'ใกล้หมดอายุ', ic: 'clock', d: 'จะหมดอายุภายในจำนวนวันที่ตั้งไว้' },
-  verified: { t: 'ตรวจสอบแล้ว', ic: 'shield', d: 'ตรวจกับเว็บ อย. แล้ว: สถานะ “อนุมัติ” และสถานที่ “คงอยู่” = ต่ออายุแล้ว แต่ยังไม่ได้โหลดใบใหม่มา · เอาใบใหม่ทับไฟล์เดิมแล้วคัดลอกสำเนาจากคอม ใบจะกลับไปแยกตามวันหมดอายุเอง และเก็บไว้ในประวัติด้านล่าง' },
+  verified: { t: 'ตรวจสอบแล้ว', ic: 'shield', d: 'ตรวจกับเว็บ อย. แล้ว: สถานะ “อนุมัติ” และสถานที่ “คงอยู่” = ต่ออายุแล้ว แต่ยังไม่ได้โหลดใบใหม่มา · เอาใบใหม่ทับไฟล์เดิมแล้วกด “update FDA” ใบจะกลับไปแยกตามวันหมดอายุเอง และเก็บไว้ในประวัติด้านล่าง' },
   ok: { t: 'ยังใช้ได้', ic: 'check', d: 'ยังไม่หมดอายุ' },
   review: { t: 'ต้องตรวจสอบ', ic: 'eye', d: 'อ่านข้อมูลจากไฟล์ได้ไม่ครบ หรือไฟล์ไม่ใช่ใบรับจดแจ้ง ควรเปิดไฟล์ดูอีกครั้ง' },
   cancelled: { t: 'ยกเลิกการนำเข้า', ic: 'ban', d: 'ไม่ตรวจวันหมดอายุและไม่แจ้งเตือน · ติ๊กเลือกแล้วกด “นำกลับมาตรวจ” ได้ทุกเมื่อ' },
@@ -351,21 +351,45 @@ async function startVerify(certs) {
   vPoll();
 }
 let vT;
-function vDone(msg) { clearInterval(vT); S.vjob = null; ls.set('fx.vjob', null); refresh(); if (msg) toast(msg); }
+function vDone(msg) { clearInterval(vT); S.vjob = null; S.vprog = null; ls.set('fx.vjob', null); drawProg(); refresh(); if (msg) toast(msg); }
+// progress bar while the FDA check runs: verify.py writes progress.json on the "verify-progress" branch every ~8 s
+// (a floating glass panel outside #root, so page changes don't remove it)
+function drawProg() {
+  let el = $('#vprog');
+  const job = S.vjob;
+  if (!job) { if (el && !el.classList.contains('bye')) { el.classList.add('bye'); setTimeout(() => el.remove(), motion() ? 420 : 0); } return; }
+  if (!el || el.classList.contains('bye')) {
+    el?.remove(); el = document.createElement('div'); el.id = 'vprog'; el.className = 'vprog'; el.setAttribute('role', 'status');
+    el.innerHTML = `<div class="vph">${icon('shield')}<b>กำลังตรวจกับ อย.</b><span class="vpn"></span></div><div class="vpbar"><i></i></div><small class="vps"></small>`;
+    document.body.appendChild(el);
+  }
+  const p = S.vprog?.req === job.req ? S.vprog : null, total = p?.total || job.numbers.length, done = p?.done || 0, n = p?.counts || {};
+  const odd = (n.notfound || 0) + (n.unclear || 0) + (n.error || 0);
+  el.classList.toggle('wait', !p);
+  $('.vpn', el).textContent = p ? `${done.toLocaleString('en-US')} / ${total.toLocaleString('en-US')} ใบ · ${Math.round(done / total * 100)}%` : `${total.toLocaleString('en-US')} ใบ`;
+  $('.vpbar i', el).style.transform = `scaleX(${p ? Math.max(.02, done / total) : 0})`;
+  $('.vps', el).textContent = !p ? 'รอเครื่องเริ่มงาน… (ปิดหน้านี้ได้ ระบบตรวจต่อเอง)'
+    : done >= total ? 'ค้นครบแล้ว กำลังบันทึกผล…'
+    : [n.active && `คงอยู่ ${n.active}`, n.inactive && `ไม่ต่ออายุ ${n.inactive}`, odd && `ไม่ชัด ${odd}`].filter(Boolean).join(' · ') || 'เริ่มค้นแล้ว…';
+}
 function vPoll() {
-  clearInterval(vT);
-  if (S.demo) return (vT = setInterval(() => demoVerify(), 2500));
+  clearInterval(vT); drawProg();
+  if (S.demo) { let k = 0; return (vT = setInterval(() => demoVerify(++k), 1200)); }
+  let k = 0;
   vT = setInterval(async () => {
     const job = S.vjob; if (!job) return clearInterval(vT);
     if (Date.now() - new Date(job.at) > 120 * 6e4) return vDone('ไม่ได้ผลตรวจกับ อย. (เกินเวลา) ลองสั่งใหม่อีกครั้ง');
     try {
+      const pr = await S.gh.getText(S.sess.owner, S.sess.repo, 'progress.json', 'verify-progress').catch(() => null);
+      if (pr) { S.vprog = JSON.parse(pr.text); drawProg(); }
+      if (++k % 3 && !(S.vprog?.req === job.req && S.vprog.done >= S.vprog.total)) return;   // result file: every 15 s, or as soon as the search is complete
       const v = await S.gh.getText(S.sess.owner, S.sess.repo, VERIFY_PATH), ver = v ? JSON.parse(v.text) : null;
       if (ver?.last?.req === job.req) { await loadData(); return vDone(vSummary(ver.last.counts)); }
       const r = await S.gh.req('GET', `/repos/${S.sess.owner}/${S.sess.repo}/actions/workflows/${VERIFY_WF}/runs?per_page=1`);
       const run = r.ok ? (await r.json()).workflow_runs?.[0] : null;
       if (run && run.status === 'completed' && run.conclusion !== 'success' && new Date(run.created_at) >= new Date(job.at) - 6e4) vDone('ตรวจกับ อย. ไม่สำเร็จ (เว็บ อย. อาจไม่ตอบ) ลองใหม่ภายหลัง');
     } catch (e) { console.warn(e); }
-  }, 15000);
+  }, 5000);
 }
 function vSummary(n = {}) {
   const p = [];
@@ -375,8 +399,14 @@ function vSummary(n = {}) {
   return 'ตรวจกับ อย. เสร็จ: ' + (p.join(' · ') || 'ไม่มีผล');
 }
 // demo: no FDA — numbers ending in an odd digit come back "คงอยู่", even "สิ้นอายุ"
-function demoVerify() {
+function demoVerify(k) {
   const job = S.vjob; if (!job) return clearInterval(vT);
+  const total = job.numbers.length, done = Math.min(total, Math.max(0, k - 2));   // k 1–2: waiting for the machine
+  if (k > 2 && done <= total && k <= total + 3) {
+    const counts = {}; for (const num of job.numbers.slice(0, done)) { const a = +num.slice(-1) % 2 ? 'active' : 'inactive'; counts[a] = (counts[a] || 0) + 1; }
+    S.vprog = { req: job.req, total, done, counts }; drawProg();
+  }
+  if (k <= total + 3) return;
   const at = new Date().toISOString(), n = {};
   for (const num of job.numbers) {
     const c = D().certs.find(x => x.number === num), act = +num.slice(-1) % 2 === 1;
@@ -400,7 +430,7 @@ function historyBox() {
       <div class="hmeta"><span>${icon('shield')}ตรวจกับ อย. ${esc(dL((x.checked_at || '').slice(0, 10)))}${x.checked_by ? ` · ${esc(x.checked_by)}` : ''}</span>
       <span>${icon('repeat')}อัปเดตไฟล์ ${esc(dL((x.updated_at || '').slice(0, 10)))}</span>
       <span class="mono">${esc(dL(x.old_expiry) || '-')} → <b>${esc(dL(x.new_expiry) || '-')}</b></span></div></li>`).join('')}</ul>`
-      : `<div class="empty sm">${icon('clock')}<p>ยังไม่มี — เมื่อเอาใบใหม่ทับไฟล์ของใบที่ “ตรวจสอบแล้ว” และคัดลอกสำเนาจากคอม ใบนั้นจะขึ้นที่นี่</p></div>`}</section>`;
+      : `<div class="empty sm">${icon('clock')}<p>ยังไม่มี — เมื่อเอาใบใหม่ทับไฟล์ของใบที่ “ตรวจสอบแล้ว” แล้วกด “update FDA” ใบนั้นจะขึ้นที่นี่</p></div>`}</section>`;
 }
 
 // ---------- small pieces ----------
@@ -555,7 +585,7 @@ function shell() {
       <button class="btn icon mob" id="more" title="เมนู">${icon('menu')}</button>
       <div class="crumb"><div class="path" id="crumb"></div><div class="sub" id="barsub"></div></div>
       <div class="acts">
-        <button class="btn pri" id="pccopy">${icon('copy')}<span>คัดลอกสำเนาจากคอม</span></button>
+        <button class="btn pri" id="pccopy">${icon('copy')}<span>update FDA</span></button>
         <button class="btn icon" id="run" title="ตรวจตอนนี้ (อ่านไฟล์ที่ส่งมาแล้วซ้ำ)">${icon('sync')}</button>
         <button class="btn icon" id="mode" title="สลับโหมดกลางวัน/กลางคืน"></button>
         <button class="avatar" id="me" title="${esc(S.sess.name)}">${esc(initial)}</button>
@@ -583,7 +613,7 @@ function updateShell(animate) {
   const crumb = $('#crumb');
   if (crumb) crumb.innerHTML = `<span>ใบรับจดแจ้ง</span>${icon('chev')}<b>${esc(VIEWS[S.view].t)}</b>${S.co ? `<span class="cochip">${esc(CO_SHORT[S.co])}</span>` : ''}`;
   const sub = $('#barsub'); if (sub) sub.innerHTML = runLine();
-  const pc = $('#pccopy'); if (pc) { pc.disabled = S.pcWait; $('span', pc).textContent = S.pcWait ? 'รอคอมส่งไฟล์…' : 'คัดลอกสำเนาจากคอม'; }
+  const pc = $('#pccopy'); if (pc) { pc.disabled = S.pcWait; $('span', pc).textContent = S.pcWait ? 'รอคอมส่งไฟล์…' : 'update FDA'; }
   const run = $('#run'); if (run) run.disabled = !!(S.run && S.run.status !== 'completed');
   glide($('#nav'), 'nav', animate); glide($('#cos'), 'cos', animate); glide($('#bnav'), 'bnav', animate);
 }
@@ -684,11 +714,11 @@ setInterval(() => { const el = $('#clock'); if (el) el.textContent = clockText()
 function drawStatus() { const el = $('#status'); if (el) el.innerHTML = statusInner(); }
 function statusInner() {
   return `<div class="srow">${icon('sync')}<div><b>${runLine()}</b><small>${S.run?.updated_at ? esc(when(S.run.updated_at)) : ''}</small></div></div>
-    <div class="srow">${icon('pc')}<div><b>${pcText()}</b><small>${S.pcAt ? esc(when(S.pcAt)) : 'กด “คัดลอกสำเนาจากคอม” บนคอมออฟฟิศ'}</small></div></div>
+    <div class="srow">${icon('pc')}<div><b>${pcText()}</b><small>${S.pcAt ? esc(when(S.pcAt)) : 'กด “update FDA” บนคอมออฟฟิศ'}</small></div></div>
     ${D().pending ? `<div class="srow twarn">${icon('clock')}<div><b>ระบบยังอ่านไฟล์ไม่ครบ เหลืออีก ${D().pending} ไฟล์</b><small>กำลังอ่านต่ออัตโนมัติ</small></div></div>` : ''}`;
 }
 function viewHome() {
-  if (!S.data) return `${head('ภาพรวม', '')}<div class="card rv empty">${icon('folder')}<h3>ยังไม่มีผลตรวจ</h3><p>ติดตั้งสคริปต์บนคอมออฟฟิศ แล้วกด “คัดลอกสำเนาจากคอม” ระบบจะอ่านเองเมื่อคอมส่งไฟล์ขึ้นมา</p></div>`;
+  if (!S.data) return `${head('ภาพรวม', '')}<div class="card rv empty">${icon('folder')}<h3>ยังไม่มีผลตรวจ</h3><p>ติดตั้งสคริปต์บนคอมออฟฟิศ แล้วกด “update FDA” ระบบจะอ่านเองเมื่อคอมส่งไฟล์ขึ้นมา</p></div>`;
   const list = certsInCo(), n = counts(list), ck = clockText();
   const soon = list.filter(c => c._s === 'soon').sort((a, b) => a.expiry.localeCompare(b.expiry)).slice(0, 7);
   const kpi = (k, label, cls) => `<button class="card kpi rv ${cls}" data-go="${k}"><span>${label}</span><b data-count>${n[k].toLocaleString('en-US')}</b><i>${icon(VIEWS[k].ic)}</i></button>`;
@@ -771,14 +801,16 @@ function viewList() {
   const brands = [...new Set(certsInCo().filter(c => inView(c, S.view)).map(c => c._b))].sort((a, b) => a.localeCompare(b));
   if (S.brand && !brands.includes(S.brand)) { brands.push(S.brand); brands.sort((a, b) => a.localeCompare(b)); }   // keep alphabetical order
   return `${head(VIEWS[S.view].t, VIEWS[S.view].d)}
+  <div class="toprow">
   <div class="card rv tools">
     <label class="search">${icon('search')}<input id="q" type="search" placeholder="ค้นหา ชื่อสินค้า / เลขที่ / ผู้ผลิต / ไฟล์" value="${esc(S.q)}"></label>
     ${dd('brand', 'แบรนด์', S.brand, [['', `ทุกแบรนด์ (${brands.length})`], ...brands.map(b => [b, b])])}
     ${dd('sort', 'เรียง', S.sort, [['expiry', 'เรียง: หมดอายุก่อน'], ['late', 'เรียง: หมดอายุล่าสุดก่อน'], ['name', 'เรียง: ชื่อสินค้า'], ['brand', 'เรียง: แบรนด์']])}
     <button class="btn" id="csv">${icon('dl')}<span>Excel</span></button>
   </div>
+  <div class="rv bulkw">${bulkBar()}</div>
+  </div>
   <div class="count" id="cnt">${countText(list)}</div>
-  <div class="rv">${bulkBar()}</div>
   <div class="card rv tcard" id="tbl">${table(list, canEdit(), clampPage(list))}</div>
   ${S.view === 'verified' ? historyBox() : ''}`;
 }
@@ -801,7 +833,7 @@ function viewSettings() {
     <div class="card rv"><h3>การแจ้งเตือน</h3>
       <form id="cfgf" class="form">
         <label>เตือนล่วงหน้ากี่วันก่อนหมดอายุ<input name="warn_days" type="number" min="1" max="730" value="${esc(cfg.warn_days)}" required></label>
-        <p class="mute small">ไฟล์มาจากคอมออฟฟิศ: กด “คัดลอกสำเนาจากคอม” บนคอมออฟฟิศ → คัดลอกจากโฟลเดอร์ Dropbox ในเครื่อง (อ่านอย่างเดียว) ไป D:\\สำเนาใบรับจดแจ้ง แล้วส่งสำเนาขึ้นระบบ · เปลี่ยนโฟลเดอร์ได้ด้วยการรัน install.bat ใหม่</p>
+        <p class="mute small">ไฟล์มาจากคอมออฟฟิศ: กด “update FDA” บนคอมออฟฟิศ → คัดลอกจากโฟลเดอร์ Dropbox ในเครื่อง (อ่านอย่างเดียว) ไป D:\\สำเนาใบรับจดแจ้ง แล้วส่งสำเนาขึ้นระบบ · เปลี่ยนโฟลเดอร์ได้ด้วยการรัน install.bat ใหม่</p>
         <div class="mrow"><button class="btn pri" type="submit">บันทึก</button></div>
       </form></div>
     <div class="card rv"><h3>เวอร์ชันโปรแกรม</h3>${verBox('chkup3')}<p class="mute small">หน้าเว็บตรวจหาเวอร์ชันใหม่ให้เองเป็นระยะ ถ้ามีจะขึ้นหน้าต่างให้กดอัปเดต</p></div>

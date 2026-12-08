@@ -27,7 +27,7 @@ html,body{margin:0;min-height:100%;color:var(--txt);font:15px/1.55 "IBM Plex San
 /* the landscape (Mt. Fuji at dusk, owner's photo) sits under a soft veil so text stays easy to read:
    a pale frost veil by day, a deep blue veil by night; the two veils cross-fade (opacity only) */
 body::before,body::after,#root::before{content:"";position:fixed;inset:0;pointer-events:none;transition:opacity 1.1s cubic-bezier(.4,0,.2,1)}
-body::before{z-index:-3;background:#2a3133 url(../img/bg.jpg?v=1.3.0) center 42%/cover no-repeat}
+body::before{z-index:-3;background:#2a3133 url(../img/bg.jpg?v=1.3.1) center 42%/cover no-repeat}
 body::after{z-index:-2;background:linear-gradient(180deg,rgba(238,242,243,.68) 0%,rgba(236,240,241,.55) 45%,rgba(238,242,243,.72) 100%)}
 #root::before{z-index:-1;opacity:0;background:linear-gradient(180deg,rgba(12,16,18,.50) 0%,rgba(12,16,18,.30) 45%,rgba(12,16,18,.55) 100%)}
 [data-mode=dark] body::after{opacity:0}
@@ -182,6 +182,19 @@ section.card{margin-bottom:16px}
 .ddo:hover,.ddo:focus-visible{background:var(--glass-2);outline:none}
 .ddo.on{background:var(--acc-soft);color:var(--acc);font-weight:600}.ddo.on svg{opacity:1}
 .count{font-size:13px;color:var(--mute);margin:4px 6px 8px}
+/* search/filters and the selection bar share one row on wide screens (owner: "แบ่งให้สมดุล") — half and half;
+   narrower screens keep the two rows (the bar's buttons need ~770px once something is ticked) */
+.toprow{display:grid;grid-template-columns:minmax(0,1fr);gap:0 14px;align-items:stretch;margin-bottom:10px}
+.toprow .tools{margin-bottom:0}.toprow .bulk{margin:10px 0 0}
+.bulk span{min-width:0}
+@media (min-width:1800px){
+  .toprow:has(.bulk){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .toprow:has(.bulk) .tools{flex-wrap:nowrap}.toprow:has(.bulk) .search{flex:1 1 160px;min-width:0}
+  .toprow:has(.bulk) .tools .dd{flex:0 1 180px}
+  .bulkw{display:flex;min-width:0}.bulkw .bulk{flex:1;min-width:0;margin:0;flex-wrap:nowrap;padding:8px 12px 8px 18px}
+  .bulkw .bulk>span:first-child{flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bulkw .bulk .btn{flex:none}
+}
 .bulk{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:8px 10px 8px 16px;border-radius:16px;border:1px dashed var(--line-2);font-size:14px;color:var(--mute);transition:background-color .5s ease,border-color .5s ease,color .5s ease}
 .bulk span{margin-right:auto}
 .bulk.on{border-style:solid;border-color:color-mix(in srgb,var(--acc),transparent 55%);background:var(--acc-soft);color:var(--txt)}
@@ -281,6 +294,14 @@ section.card{margin-bottom:16px}
 .toast button{flex:none;height:32px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.12);color:#fff;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
 .toast:not(:has(button)){padding-right:20px}
 .toast[hidden]{display:none}
+/* FDA check progress: floating glass panel, bottom-right (above the bottom bar on phones) */
+.vprog{position:fixed;right:24px;bottom:max(24px,env(safe-area-inset-bottom));z-index:80;width:min(360px,calc(100vw - 20px));padding:14px 16px 12px;border-radius:18px;
+  background:var(--pop,var(--glass-3));border:1px solid var(--edge);box-shadow:var(--shadow-lg);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+.vph{display:flex;align-items:center;gap:8px;font-size:14px}.vph svg{width:18px;height:18px;color:var(--ver);flex:none}.vph b{font-weight:600}
+.vpn{margin-left:auto;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+.vpbar{position:relative;height:8px;margin:10px 0 7px;border-radius:999px;background:var(--ver-soft);overflow:hidden}
+.vpbar i{position:absolute;inset:0;border-radius:inherit;background:var(--ver);transform:scaleX(0);transform-origin:left center}
+.vps{display:block;font-size:12.5px;color:var(--mute)}
 
 /* settings */
 .form{display:grid;gap:12px}
@@ -334,6 +355,12 @@ section.card{margin-bottom:16px}
   .toast.in{animation:toast .55s var(--rise) both}
   @keyframes toastout{from{opacity:1;transform:translate3d(-50%,0,0)}to{opacity:0;transform:translate3d(-50%,10px,0)}}
   .toast.out{animation:toastout .5s ease both}
+  .vprog{animation:toast .55s var(--rise) both;animation-name:vpin}.vprog.bye{animation:vpout .4s ease both}
+  @keyframes vpin{from{opacity:0;transform:translate3d(0,16px,0)}to{opacity:1;transform:none}}
+  @keyframes vpout{to{opacity:0;transform:translate3d(0,12px,0)}}
+  .vpbar i{transition:transform .9s var(--ease)}
+  .vprog.wait .vpbar i{transition:none;animation:vpwait 1.4s ease-in-out infinite}
+  @keyframes vpwait{from{transform:translateX(-100%) scaleX(.28)}to{transform:translateX(360%) scaleX(.28)}}
   /* login card */
   .gcard.mo-in{animation:up .9s var(--rise) both}
   /* light/dark: the whole screen cross-fades as one picture (view transition) — slow and smooth */
@@ -396,6 +423,7 @@ section.card{margin-bottom:16px}
   .modal .mrow.sticky{bottom:-18px;margin:16px -18px -18px;padding:12px 18px}
   .cert dl{grid-template-columns:1fr}.cert dl div{grid-column:1/-1}
   .toast{bottom:calc(86px + env(safe-area-inset-bottom));border-radius:18px}
+  .vprog{right:10px;bottom:calc(84px + env(safe-area-inset-bottom))}
 }
 /* menu sheet (phones) */
 .sheet-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}.sheet-h b{font-size:18px}
