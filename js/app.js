@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.3';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.3';
-import { GH, Conflict } from './github.js?v=1.3.3';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.4';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.4';
+import { GH, Conflict } from './github.js?v=1.3.4';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -124,9 +124,8 @@ function applyMode(m) {
 applyMode();
 
 // ---------- data ----------
-let VD = null;   // S.data minus application forms (คำขอจดแจ้ง) and what the owner deleted
+let VD = null;   // S.data minus what the owner deleted (application/renewal forms are left out by tools/scan.py)
 const D = () => VD || S.data || { certs: [], counts: {}, other_files: [] };
-const isApplication = c => /^(คำขอจดแจ้ง|ใบต่ออายุ)/.test(c.form || '') || /ใบรับจดแจ้งฉบับนี้/.test(c.name_en || '');   // คำขอจดแจ้ง (จ.ค.๑) / ใบต่ออายุ (จ.ค.๓) never show
 const warnDays = () => +(S.cfg?.warn_days ?? D().warn_days ?? 90);
 const now = () => S.demo?.today || today();
 const ckey = c => c.number || c.files[0].path;   // same key as tools/scan.py
@@ -152,7 +151,12 @@ function coOf(c) {
 const brandName = c => (c.brand || '').replace(/\s*\(\s*2NK[^)]*\)\s*$/i, '').trim() || c.brand || '-';
 function statusOf(c) {
   if (canOf(c)) return 'cancelled';
-  if (verOf(c)?.result === 'active') return 'verified';
+  const v = verOf(c);
+  if (v?.result === 'active') {
+    if (!v.fda_expiry) return 'verified';
+    const l = dayDiff(v.fda_expiry, now());
+    return l < 0 ? 'expired' : l <= warnDays() ? 'soon' : 'verified';
+  }
   if (!c.expiry) return 'unknown';
   const left = dayDiff(c.expiry, now());
   if (left < 0) return 'expired';
@@ -161,8 +165,8 @@ function statusOf(c) {
 const needsReview = c => c._s !== 'cancelled' && (!!(c.problems && c.problems.length) || !c.expiry);
 function enrich() {
   const rm = S.removed.items, src = S.data;
-  VD = src ? { ...src, certs: (src.certs || []).filter(c => !isApplication(c) && !markOf(rm, c.number, c.files)), other_files: (src.other_files || []).filter(f => !markOf(rm, '', [f]) && !/คำขอจดแจ้ง/.test((f.problems || []).join(' '))) } : null;
-  for (const c of D().certs) { c._s = statusOf(c); c._left = c.expiry ? dayDiff(c.expiry, now()) : null; c._co = coOf(c); c._b = brandName(c); }
+  VD = src ? { ...src, certs: (src.certs || []).filter(c => !markOf(rm, c.number, c.files)), other_files: (src.other_files || []).filter(f => !markOf(rm, '', [f]) && !/คำขอจดแจ้ง/.test((f.problems || []).join(' '))) } : null;
+  for (const c of D().certs) { c._s = statusOf(c); const fe = verOf(c)?.result === 'active' && verOf(c).fda_expiry; c._fda = !!fe; c._left = fe ? dayDiff(fe, now()) : c.expiry ? dayDiff(c.expiry, now()) : null; c._co = coOf(c); c._b = brandName(c); }
 }
 const inCo = c => !S.co || c._co === S.co;
 const certsInCo = () => D().certs.filter(inCo);
@@ -290,19 +294,7 @@ async function setCancelled(certs, on, undoing = false) {
   const by = S.sess.name || S.sess.u, at = new Date().toISOString();
   const apply = items => { for (const c of certs) { if (on) items[ckey(c)] = { at, by, name: c.name_en || c.name_th || '', brand: c.brand || '', md5s: md5sOf(c) }; else for (const [k, e] of Object.entries(items)) if (entryMatches(k, e, c.number, c.files)) delete items[k]; } };
   if (S.demo) apply(S.cancel.items);
-  else {
-    for (let i = 0; ; i++) {
-      const cur = await S.gh.getText(S.sess.owner, S.sess.repo, CANCEL_PATH);
-      const next = cur ? JSON.parse(cur.text) : { items: {} }; next.items ||= {};
-      apply(next.items);
-      try {
-        await S.gh.putText(S.sess.owner, S.sess.repo, CANCEL_PATH, JSON.stringify(next, null, 1) + '\n', cur?.sha,
-          (on ? 'ยกเลิกการนำเข้า ' : 'นำกลับมาตรวจ ') + certs.length + ' ใบ (' + by + ')');
-        S.cancel = next; break;
-      } catch (e) { if (!(e instanceof Conflict) || i >= 2) throw e; }
-    }
-    saveCache();
-  }
+  else { S.cancel = await saveList(CANCEL_PATH, apply, (on ? 'ยกเลิกการนำเข้า ' : 'นำกลับมาตรวจ ') + certs.length + ' ใบ (' + by + ')'); saveCache(); }
   S.sel.clear(); refresh();
   const msg = on ? `ย้าย ${certs.length} ใบไปที่ “ยกเลิกการนำเข้า” แล้ว` : `นำกลับมาตรวจ ${certs.length} ใบแล้ว`;
   if (undoing) toast(msg);
@@ -385,7 +377,7 @@ function vPoll() {
       if (++k % 3 && !(S.vprog?.req === job.req && S.vprog.done >= S.vprog.total)) return;   // result file: every 15 s, or as soon as the search is complete
       const v = await S.gh.getText(S.sess.owner, S.sess.repo, VERIFY_PATH), ver = v ? JSON.parse(v.text) : null;
       if (ver?.last?.req === job.req) { await loadData(); return vDone(vSummary(ver.last.counts)); }
-      const r = await S.gh.req('GET', `/repos/${S.sess.owner}/${S.sess.repo}/actions/workflows/${VERIFY_WF}/runs?per_page=1`);
+      const r = await S.gh.req('GET', `/repos/${S.sess.owner}/${S.sess.repo}/actions/workflows/${VERIFY_WF}/runs?event=workflow_dispatch&per_page=1`);
       const run = r.ok ? (await r.json()).workflow_runs?.[0] : null;
       if (run && run.status === 'completed' && run.conclusion !== 'success' && new Date(run.created_at) >= new Date(job.at) - 6e4) vDone('ตรวจกับ อย. ไม่สำเร็จ (เว็บ อย. อาจไม่ตอบ) ลองใหม่ภายหลัง');
     } catch (e) { console.warn(e); }
@@ -440,7 +432,8 @@ function chip(c) {
   let left = '';
   if (c._left != null && c._s !== 'cancelled' && c._s !== 'verified') left = c._left < 0 ? `เกิน ${-c._left} วัน` : c._left === 0 ? 'หมดวันนี้' : `เหลือ ${c._left} วัน`;
   const v = verOf(c), odd = v && /notfound|unclear|error/.test(v.result);
-  if (c._s === 'verified' && v?.fda_expiry) left = `อย. ถึง ${dL(v.fda_expiry)}`;   // expiry date from the FDA detail page
+  if (c._s === 'verified' && v?.fda_expiry) left = `อย. ถึง ${dL(v.fda_expiry)}`;
+  else if (c._fda && left) left += ' (ตาม อย.)';   // counted from the FDA expiry date, not the file's   // expiry date from the FDA detail page
   return `<span class="chip ${s.c}">${s.t}</span>${left ? `<span class="left ${s.c}">${left}</span>` : ''}`
     + (vPending(c) ? '<span class="vtag run" title="กำลังตรวจกับ อย. เบื้องหลัง"><span class="dot spin"></span>ตรวจกับ อย.</span>' : '')
     + (odd && !vPending(c) ? `<span class="vtag odd" title="${esc(v.result === 'notfound' ? 'ไม่พบเลขนี้ในเว็บ อย.' : (v.status || '') + ' · สถานที่ ' + (v.location || ''))}">อย.: ${v.result === 'notfound' ? 'ไม่พบ' : v.result === 'error' ? 'ไม่ตอบ' : 'ไม่ชัด'}</span>` : '');
@@ -848,6 +841,8 @@ function viewSettings() {
       <label>ชื่อที่แสดง<input name="n"></label>
       <label>รหัสผ่าน<input name="p" type="password" autocomplete="new-password" required></label>
       <label>สิทธิ์<select name="role"><option value="viewer">ดูอย่างเดียว</option><option value="admin">ผู้ดูแล</option></select></label>
+      <label class="wide2">โทเคนอ่านอย่างเดียว (ใส่เมื่อเลือก “ดูอย่างเดียว”)<input name="rt" type="password" autocomplete="off" placeholder="github_pat_… (repo ข้อมูล: Contents = Read-only, Actions = Read-only)"></label>
+      <p class="mute small wide2">ผู้ใช้ “ดูอย่างเดียว” ใช้โทเคนแยกที่แก้อะไรไม่ได้ — สร้างที่ GitHub → Settings → Developer settings → Fine-grained tokens เลือกเฉพาะ repo ข้อมูล สิทธิ์ Contents และ Actions เป็น Read-only</p>
       <div class="mrow"><button class="btn" type="submit">เพิ่ม / เปลี่ยนรหัสผ่านผู้ใช้</button></div>
     </form>
   </section>`;
@@ -918,8 +913,12 @@ root.addEventListener('submit', async e => {
   }
   if (f.id === 'userf') {
     const pw = String(fd.get('p')), prob = passwordProblem(pw); if (prob) return toast(prob);
+    const role = fd.get('role'), rt = String(fd.get('rt') || '').trim();
+    if (role === 'viewer' && !rt) return toast('ผู้ใช้ “ดูอย่างเดียว” ต้องใส่โทเคนอ่านอย่างเดียว');
     if (S.demo) return toast('โหมดตัวอย่าง: ไม่ได้บันทึกจริง');
-    const u = await makeUser(connOf(S.sess), fd.get('u'), String(fd.get('n') || fd.get('u')), fd.get('role'), pw);
+    if (rt) { try { if (!(await new GH(rt).getText(S.sess.owner, S.sess.repo, 'config.json'))) throw 0; } catch { return toast('โทเคนนี้อ่าน repo ข้อมูลไม่ได้ ตรวจสิทธิ์อีกครั้ง'); } }
+    const conn = role === 'viewer' ? { ...connOf(S.sess), token: rt } : connOf(S.sess);
+    const u = await makeUser(conn, fd.get('u'), String(fd.get('n') || fd.get('u')), role, pw);
     AUTH = AUTH || await loadAuth(); AUTH.users = AUTH.users.filter(x => x.u !== u.u).concat(u);
     try { await saveAuth(AUTH, connOf(S.sess)); f.reset(); bindSettings(); toast('บันทึกผู้ใช้แล้ว (เครื่องอื่นเข้าได้ในราว 1 นาที)'); } catch (err) { fail(err); }
   }
