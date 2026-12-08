@@ -10,7 +10,7 @@
   --shadow:0 12px 40px rgba(34,56,66,.10),0 2px 6px rgba(34,56,66,.05);--shadow-lg:0 30px 80px rgba(20,36,44,.22);
   --blur:saturate(1.5) blur(22px);
   --ease:cubic-bezier(.16,1,.3,1);--rise:cubic-bezier(.22,1,.36,1);
-  --r:20px;--r-sm:14px;
+  --r:20px;--r-sm:14px;--pop:rgba(249,251,251,.97);
   color-scheme:light}
 [data-mode=dark]{
   --bg:#121b26;--txt:#e7ecf5;--mute:#9aa6bd;--faint:#6f7b93;
@@ -19,7 +19,7 @@
   --acc:#05dd8b;--acc-2:#2de6a0;--acc-fg:#03281a;--acc-soft:rgba(5,221,139,.14);
   --bad:#ff6d79;--warn:#ffbd5a;--good:#05dd8b;
   --bad-soft:rgba(255,109,121,.14);--warn-soft:rgba(255,189,90,.14);--good-soft:rgba(5,221,139,.13);
-  --shadow:0 14px 44px rgba(0,0,0,.35),0 2px 6px rgba(0,0,0,.2);--shadow-lg:0 30px 90px rgba(0,0,0,.55);
+  --shadow:0 14px 44px rgba(0,0,0,.35),0 2px 6px rgba(0,0,0,.2);--shadow-lg:0 30px 90px rgba(0,0,0,.55);--pop:rgba(30,40,53,.97);
   color-scheme:dark}
 *{box-sizing:border-box}
 html{background:var(--bg)}
@@ -27,7 +27,7 @@ html,body{margin:0;min-height:100%;color:var(--txt);font:15px/1.55 "IBM Plex San
 /* the landscape (Mt. Fuji at dusk, owner's photo) sits under a soft veil so text stays easy to read:
    a pale frost veil by day, a deep blue veil by night; the two veils cross-fade (opacity only) */
 body::before,body::after,#root::before{content:"";position:fixed;inset:0;pointer-events:none;transition:opacity 1.1s cubic-bezier(.4,0,.2,1)}
-body::before{z-index:-3;background:#2a3133 url(../img/bg.jpg?v=1.2.5) center 42%/cover no-repeat}
+body::before{z-index:-3;background:#2a3133 url(../img/bg.jpg?v=1.2.6) center 42%/cover no-repeat}
 body::after{z-index:-2;background:linear-gradient(180deg,rgba(238,242,243,.68) 0%,rgba(236,240,241,.55) 45%,rgba(238,242,243,.72) 100%)}
 #root::before{z-index:-1;opacity:0;background:linear-gradient(180deg,rgba(12,16,18,.50) 0%,rgba(12,16,18,.30) 45%,rgba(12,16,18,.55) 100%)}
 [data-mode=dark] body::after{opacity:0}
@@ -165,7 +165,22 @@ section.card{margin-bottom:16px}
 .search{flex:1 1 300px;display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:12px;border:1px solid var(--line-2);background:var(--glass-2)}
 .search input{border:0;background:none;height:38px;padding:0;flex:1;outline:none}
 .search svg{color:var(--faint)}
-.tools select{flex:0 1 210px}
+.tools{position:relative;z-index:6}
+/* glass drop-down: chosen item ticked + highlighted, list opens scrolled to it */
+.dd{position:relative;flex:0 1 230px;min-width:0}
+.ddb{width:100%;height:40px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px 0 14px;border-radius:12px;border:1px solid var(--line-2);background:var(--glass-2);color:var(--txt);font:inherit;cursor:pointer;text-align:left}
+.ddb span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ddb svg{width:16px;height:16px;color:var(--mute)}
+.ddb:hover{background:var(--glass-3)}
+.dd.open .ddb{border-color:color-mix(in srgb,var(--acc),transparent 50%);background:var(--glass-3)}
+.ddb:focus-visible{outline:2px solid color-mix(in srgb,var(--acc),transparent 55%);outline-offset:1px}
+.ddm{position:absolute;top:calc(100% + 6px);left:0;min-width:100%;width:max-content;max-width:min(360px,90vw);max-height:340px;overflow:auto;overscroll-behavior:contain;z-index:40;
+  padding:6px;border-radius:16px;background:var(--pop);border:1px solid var(--edge);box-shadow:var(--shadow-lg);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+.dd:last-of-type .ddm{left:auto;right:0}
+.ddo{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:0 12px 0 8px;border:0;border-radius:10px;background:none;color:var(--txt);font:inherit;font-size:14px;text-align:left;cursor:pointer;white-space:nowrap}
+.ddo svg{width:16px;height:16px;color:var(--acc);opacity:0}
+.ddo:hover,.ddo:focus-visible{background:var(--glass-2);outline:none}
+.ddo.on{background:var(--acc-soft);color:var(--acc);font-weight:600}.ddo.on svg{opacity:1}
 .count{font-size:13px;color:var(--mute);margin:4px 6px 8px}
 .bulk{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:8px 10px 8px 16px;border-radius:16px;border:1px dashed var(--line-2);font-size:14px;color:var(--mute);transition:background-color .5s ease,border-color .5s ease,color .5s ease}
 .bulk span{margin-right:auto}
@@ -290,6 +305,10 @@ section.card{margin-bottom:16px}
   .mo-rv{animation:rise .9s var(--rise) both;animation-delay:calc(var(--i,0) * 60ms + 40ms)}
   @keyframes growx{from{transform:scaleX(0)}to{transform:scaleX(1)}}
   .mo-gx{transform-origin:left center;animation:growx 1.2s var(--rise) both;animation-delay:calc(.35s + var(--i,0) * 45ms)}
+  @keyframes ddin{from{opacity:0;transform:translate3d(0,-6px,0) scale(.98)}to{opacity:1;transform:none}}
+  .dd.open .ddm{animation:ddin .32s var(--rise) both;transform-origin:top center}
+  .ddm.closing{animation:ddin .18s ease reverse both}
+  .ddb svg{transition:transform .45s var(--ease)}.dd.open .ddb svg{transform:rotate(180deg)}
   /* buttons answer the finger */
   .btn,.kpi,.hal,.corow,.brow,.ulist li,.ib,.lnk{transition:transform .45s var(--rise),background-color .35s ease,color .35s ease,border-color .35s ease,opacity .3s ease}
   .btn:not([disabled]):active,.kpi:active,.hal:active,.ib:active{transform:scale(.96);transition-duration:.12s}
@@ -347,7 +366,7 @@ section.card{margin-bottom:16px}
   .bnav .pill{position:absolute;left:0;top:0;z-index:0;border-radius:16px;background:var(--acc);box-shadow:0 6px 16px color-mix(in srgb,var(--acc),transparent 70%);pointer-events:none}
   .btn,input,select,.search{height:44px}.btn.icon{width:44px}.search input{height:42px}.btn.sm{height:40px}
   .acts #pccopy{width:44px}.avatar{width:42px;height:42px}
-  .tools select{flex:1 1 40%}.tools .btn{flex:1 1 auto}
+  .tools .dd{flex:1 1 40%}.ddb{height:44px}.ddo{min-height:44px}.ddm{max-height:50vh}.tools .btn{flex:1 1 auto}
   .tw{max-height:calc(100vh - 200px)}
   .pager{justify-content:center}.pinfo{width:100%;text-align:center}.pg{min-width:40px;height:40px}
   .tbl{font-size:13.5px}.tbl td.nm{max-width:240px}.tbl td.st .left{display:none}.tbl td.br{max-width:110px}

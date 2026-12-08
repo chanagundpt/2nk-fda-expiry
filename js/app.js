@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.5';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.5';
-import { GH, Conflict } from './github.js?v=1.2.5';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.6';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.6';
+import { GH, Conflict } from './github.js?v=1.2.6';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -58,6 +58,7 @@ const P = {
   dl: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
   bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  down: '<path d="m6 9 6 6 6-6"/>', tick: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   up: '<circle cx="12" cy="12" r="9"/><path d="m8 12 4-4 4 4M12 16V8"/>',
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
@@ -620,15 +621,59 @@ function viewHome() {
   ${top.length ? `<section class="card rv"><div class="ch2"><h3>แบรนด์ที่มีใบหมดอายุมากที่สุด</h3><button class="lnk" data-go="expired">ดูรายการ ${icon('chev')}</button></div>
     <div class="bars">${top.map(([b, v]) => `<button class="brow" data-brand="${esc(b)}"><span>${esc(b)}</span><div class="barx"><i style="width:${(v / mx * 100).toFixed(1)}%"></i></div><b>${v}</b></button>`).join('')}</div></section>` : ''}`;
 }
+// glass drop-down (instead of <select>): the list keeps its order, the chosen item is ticked and highlighted,
+// and the list opens scrolled to it
+function dd(id, label, value, opts) {
+  const cur = opts.find(([v]) => v === value) || opts[0];
+  return `<div class="dd" data-dd="${id}">
+    <button type="button" class="ddb" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(label)}"><span>${esc(cur[1])}</span>${icon('down')}</button>
+    <div class="ddm" role="listbox" aria-label="${esc(label)}" hidden>${opts.map(([v, t]) => `<button type="button" role="option" class="ddo${v === cur[0] ? ' on' : ''}" data-v="${esc(v)}" aria-selected="${v === cur[0]}">${icon('tick')}<span>${esc(t)}</span></button>`).join('')}</div>
+  </div>`;
+}
+function ddClose(box = $('.dd.open')) {
+  if (!box) return;
+  box.classList.toggle('open', false); $('.ddb', box).setAttribute('aria-expanded', 'false');
+  const m = $('.ddm', box);
+  if (motion()) { m.classList.add('closing'); setTimeout(() => { if (!box.classList.contains('open')) { m.hidden = true; m.classList.toggle('closing', false); } }, 180); }
+  else m.hidden = true;
+}
+function ddOpen(box) {
+  ddClose();
+  const m = $('.ddm', box), on = $('.ddo.on', m);
+  m.classList.toggle('closing', false); m.hidden = false; box.classList.add('open'); $('.ddb', box).setAttribute('aria-expanded', 'true');
+  if (on) { m.scrollTop = on.offsetTop - m.clientHeight / 2 + on.offsetHeight / 2; on.focus({ preventScroll: true }); }
+}
+function ddPick(box, v) {
+  box.querySelectorAll('.ddo').forEach(o => { const y = o.dataset.v === v; o.classList.toggle('on', y); o.setAttribute('aria-selected', y); });
+  $('.ddb span', box).textContent = $(`.ddo[data-v="${CSS.escape(v)}"] span`, box)?.textContent || '';
+  ddClose(box); $('.ddb', box).focus({ preventScroll: true });
+  const id = box.dataset.dd;
+  if (id === 'brand') { S.brand = v; S.sel.clear(); S.page = 0; drawTable(); }
+  if (id === 'sort') { S.sort = v; S.page = 0; drawTable(); }
+}
+document.addEventListener('click', e => {
+  const o = e.target.closest('.ddo'); if (o) return ddPick(o.closest('.dd'), o.dataset.v);
+  const b = e.target.closest('.ddb'); if (b) { const box = b.closest('.dd'); return box.classList.contains('open') ? ddClose(box) : ddOpen(box); }
+  if (!e.target.closest('.dd')) ddClose();
+});
+document.addEventListener('keydown', e => {
+  const box = $('.dd.open'); if (!box) return;
+  if (e.key === 'Escape') { e.stopPropagation(); ddClose(box); $('.ddb', box).focus(); return; }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const os = [...box.querySelectorAll('.ddo')], i = os.indexOf(document.activeElement);
+    os[Math.max(0, Math.min(os.length - 1, (i < 0 ? os.findIndex(o => o.classList.contains('on')) : i) + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+  }
+}, true);
 function viewList() {
   const list = visible(); S.list = list;
   const brands = [...new Set(certsInCo().filter(c => inView(c, S.view)).map(c => c._b))].sort((a, b) => a.localeCompare(b));
-  if (S.brand && !brands.includes(S.brand)) brands.unshift(S.brand);
+  if (S.brand && !brands.includes(S.brand)) { brands.push(S.brand); brands.sort((a, b) => a.localeCompare(b)); }   // keep alphabetical order
   return `${head(VIEWS[S.view].t, VIEWS[S.view].d)}
   <div class="card rv tools">
     <label class="search">${icon('search')}<input id="q" type="search" placeholder="ค้นหา ชื่อสินค้า / เลขที่ / ผู้ผลิต / ไฟล์" value="${esc(S.q)}"></label>
-    <select id="brand" aria-label="แบรนด์"><option value="">ทุกแบรนด์ (${brands.length})</option>${brands.map(b => `<option ${b === S.brand ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
-    <select id="sort" aria-label="เรียง">${[['expiry', 'หมดอายุก่อน'], ['late', 'หมดอายุล่าสุดก่อน'], ['name', 'ชื่อสินค้า'], ['brand', 'แบรนด์']].map(([k, t]) => `<option value="${k}" ${S.sort === k ? 'selected' : ''}>เรียง: ${t}</option>`).join('')}</select>
+    ${dd('brand', 'แบรนด์', S.brand, [['', `ทุกแบรนด์ (${brands.length})`], ...brands.map(b => [b, b])])}
+    ${dd('sort', 'เรียง', S.sort, [['expiry', 'เรียง: หมดอายุก่อน'], ['late', 'เรียง: หมดอายุล่าสุดก่อน'], ['name', 'เรียง: ชื่อสินค้า'], ['brand', 'เรียง: แบรนด์']])}
     <button class="btn" id="csv">${icon('dl')}<span>Excel</span></button>
   </div>
   <div class="count" id="cnt">${countText(list)}</div>
@@ -724,8 +769,6 @@ root.addEventListener('input', debounce(e => { if (e.target.id === 'q') { S.q = 
 root.addEventListener('change', e => {
   if (e.target.id === 'ckall') { for (const c of pageRows()) e.target.checked ? S.sel.add(ckey(c)) : S.sel.delete(ckey(c)); return refreshSel(); }
   if (e.target.matches('td.ck input')) { const k = e.target.dataset.k; e.target.checked ? S.sel.add(k) : S.sel.delete(k); return refreshSel(); }
-  if (e.target.id === 'brand') { S.brand = e.target.value; S.sel.clear(); S.page = 0; drawTable(); }
-  if (e.target.id === 'sort') { S.sort = e.target.value; S.page = 0; drawTable(); }
 });
 root.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target, fd = new FormData(f);
