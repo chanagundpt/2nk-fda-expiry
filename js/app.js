@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.4';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.4';
-import { GH, Conflict } from './github.js?v=1.2.4';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.5';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.5';
+import { GH, Conflict } from './github.js?v=1.2.5';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -379,10 +379,10 @@ function row(c, i, pick) {
 const PAGE = 50;   // rows per page (owner asked for 50); the pager under the table moves between pages
 function table(list, pick = canEdit(), page = null) {
   if (!list.length) return `<div class="empty">${icon('check')}<p>ไม่มีรายการที่ตรงเงื่อนไข</p></div>`;
-  const keys = list.map(ckey), all = keys.every(k => S.sel.has(k));
+  const rows = page == null ? list : list.slice(page * PAGE, page * PAGE + PAGE), all = rows.every(c => S.sel.has(ckey(c)));
   return `<div class="tw"><table class="tbl">
-    <thead><tr>${pick ? `<th class="ck"><input type="checkbox" id="ckall" ${all ? 'checked' : ''} aria-label="เลือกทั้งหมด" title="เลือกทั้งหมด ${list.length} ใบ"></th>` : ''}${COLS.map(([h, , cl]) => `<th class="${cl}">${h}</th>`).join('')}<th class="fl">ไฟล์</th></tr></thead>
-    <tbody>${(page == null ? list : list.slice(page * PAGE, page * PAGE + PAGE)).map((c, i) => row(c, (page || 0) * PAGE + i, pick)).join('')}</tbody></table></div>
+    <thead><tr>${pick ? `<th class="ck"><input type="checkbox" id="ckall" ${all ? 'checked' : ''} aria-label="เลือกทั้งหน้านี้" title="เลือกทั้งหน้านี้ (${rows.length} ใบ)"></th>` : ''}${COLS.map(([h, , cl]) => `<th class="${cl}">${h}</th>`).join('')}<th class="fl">ไฟล์</th></tr></thead>
+    <tbody>${rows.map((c, i) => row(c, (page || 0) * PAGE + i, pick)).join('')}</tbody></table></div>
     ${page == null ? '' : pager(list.length, page)}`;
 }
 // pager: ‹ 1 … 4 5 [6] 7 8 … 19 › · "ใบที่ 251–300 จาก 903"
@@ -413,10 +413,12 @@ function bulkBar() {
     <button class="btn sm ghost" id="bulkremove" ${n ? '' : 'disabled'} title="ลบออกจากระบบ (ไม่ได้ลบไฟล์)">${icon('trash')}ลบ${n ? ` (${n})` : ''}</button>
   </div>`;
 }
+const pageRows = () => (S.list || []).slice((S.page || 0) * PAGE, (S.page || 0) * PAGE + PAGE);   // rows on the page being shown
 function refreshSel() {
   const b = $('#bulk'); if (b) b.outerHTML = bulkBar();
   const list = S.list || [], all = $('#ckall');
-  if (all) all.checked = list.length > 0 && list.every(c => S.sel.has(ckey(c)));
+  const rows = pageRows(), n = rows.filter(c => S.sel.has(ckey(c))).length;
+  if (all) { all.checked = rows.length > 0 && n === rows.length; all.indeterminate = n > 0 && n < rows.length; }
   root.querySelectorAll('#view tbody tr').forEach(tr => {
     const c = list[+tr.dataset.i], on = !!c && S.sel.has(ckey(c));
     tr.classList.toggle('on', on); const cb = $('td.ck input', tr); if (cb) cb.checked = on;
@@ -720,7 +722,7 @@ root.addEventListener('click', e => {
 });
 root.addEventListener('input', debounce(e => { if (e.target.id === 'q') { S.q = e.target.value; S.page = 0; drawTable(); } }, 220));
 root.addEventListener('change', e => {
-  if (e.target.id === 'ckall') { for (const c of S.list || []) e.target.checked ? S.sel.add(ckey(c)) : S.sel.delete(ckey(c)); return refreshSel(); }
+  if (e.target.id === 'ckall') { for (const c of pageRows()) e.target.checked ? S.sel.add(ckey(c)) : S.sel.delete(ckey(c)); return refreshSel(); }
   if (e.target.matches('td.ck input')) { const k = e.target.dataset.k; e.target.checked ? S.sel.add(k) : S.sel.delete(k); return refreshSel(); }
   if (e.target.id === 'brand') { S.brand = e.target.value; S.sel.clear(); S.page = 0; drawTable(); }
   if (e.target.id === 'sort') { S.sort = e.target.value; S.page = 0; drawTable(); }
