@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.2';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.2';
-import { GH, Conflict } from './github.js?v=1.2.2';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.3';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.3';
+import { GH, Conflict } from './github.js?v=1.2.3';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -116,7 +116,7 @@ applyMode();
 // ---------- data ----------
 let VD = null;   // S.data minus application forms (คำขอจดแจ้ง) and what the owner deleted
 const D = () => VD || S.data || { certs: [], counts: {}, other_files: [] };
-const isApplication = c => /^คำขอจดแจ้ง/.test(c.form || '');
+const isApplication = c => /^(คำขอจดแจ้ง|ใบต่ออายุ)/.test(c.form || '') || /ใบรับจดแจ้งฉบับนี้/.test(c.name_en || '');   // คำขอจดแจ้ง (จ.ค.๑) / ใบต่ออายุ (จ.ค.๓) never show
 const warnDays = () => +(S.cfg?.warn_days ?? D().warn_days ?? 90);
 const now = () => S.demo?.today || today();
 const ckey = c => c.number || c.files[0].path;   // same key as tools/scan.py
@@ -428,7 +428,7 @@ function shell() {
     <nav class="nav" id="nav"><span class="pill"></span>${navItems().map(k => `<button data-go="${k}" class="${k === 'settings' ? 'gap' : ''}">${icon(VIEWS[k].ic)}<span>${VIEWS[k].t}</span><i class="badge" data-n="${k}"></i></button>`).join('')}</nav>
     <div class="sec">บริษัท</div>
     <nav class="cos" id="cos"><span class="pill"></span>${COS.map(([k, t]) => `<button data-co="${k}"><span class="cdot c-${k || 'all'}"></span><span>${t}</span><i data-c="${k}"></i></button>`).join('')}</nav>
-    <div class="sfoot">${verBox('chkup')}</div>
+    <div class="sfoot">${verBox('chkup')}<button class="btn ghost wide sm lo" id="logout" title="ออกจากระบบ">${icon('out')}ออกจากระบบ</button></div>
   </aside>
   <div class="main">
     <header class="bar glass">
@@ -680,6 +680,7 @@ root.addEventListener('click', e => {
   const tr = e.target.closest('#view tbody tr[data-i]'); if (tr) { const c = S.list?.[+tr.dataset.i]; if (c) details(c); return; }
   const id = e.target.closest('button')?.id;
   const picked = () => D().certs.filter(c => S.sel.has(ckey(c)));
+  if (id === 'logout') return askLogout();
   if (id === 'bulkcancel') askCancel(picked(), true);
   else if (id === 'bulkremove') askRemove(picked());
   else if (id === 'bulkrestore') askCancel(picked(), false);
@@ -734,6 +735,11 @@ function toggleMode() {
   }
   document.documentElement.classList.add('theming'); setTimeout(() => document.documentElement.classList.remove('theming'), 1000);
   applyMode(next);
+}
+function askLogout() {
+  openModal(`<h2>${icon('out')} ออกจากระบบ?</h2><p class="mute">ครั้งหน้าต้องใส่ชื่อผู้ใช้และรหัสผ่านใหม่</p>
+    <div class="mrow"><button class="btn" data-close>ยกเลิก</button><button class="btn danger" data-act="out">${icon('out')}ออกจากระบบ</button></div>`,
+    { acts: { out() { logout(); location.reload(); } } });
 }
 function meMenu() {
   openModal(`<div class="me"><span class="avatar lg">${esc((S.sess.name || S.sess.u).charAt(0).toUpperCase())}</span><div><b>${esc(S.sess.name)}</b><small class="mute">${esc(S.sess.u)} · ${canEdit() ? 'ผู้ดูแล' : 'ดูอย่างเดียว'}</small></div></div>

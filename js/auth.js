@@ -1,8 +1,8 @@
 // Login with username + password (same approach as 2nk-pettycash).
 // Each user entry in the public auth.json holds the connection (GitHub token + repo names) encrypted with that
 // user's password, so no readable token is ever published. Wrong password = decryption fails = no access.
-import { encryptJSON, decryptJSON, ls } from './util.js?v=1.2.2';
-import { GH } from './github.js?v=1.2.2';
+import { encryptJSON, decryptJSON, ls } from './util.js?v=1.2.3';
+import { GH } from './github.js?v=1.2.3';
 
 const K_SESS = 'fx.session', K_AUTH = 'fx.auth';
 export const normUser = u => String(u || '').trim().toLowerCase();
