@@ -1,7 +1,7 @@
 // Screens: first-time setup, login, the certificate list with alerts, settings.
-import { VERSION, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.0.0';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.0.0';
-import { GH } from './github.js?v=1.0.0';
+import { VERSION, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.0.1';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.0.1';
+import { GH } from './github.js?v=1.0.1';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml';
@@ -58,7 +58,7 @@ function statusOf(c) {
   return left <= warnDays() ? 'soon' : 'ok';
 }
 const needsReview = c => !!(c.problems && c.problems.length) || !c.expiry;
-const driveUrl = f => f?.drive_id ? `https://drive.google.com/file/d/${f.drive_id}/view` : '';
+const driveUrl = f => f?.link || ''; // opens the file in Dropbox (needs a Dropbox login with access to the folder)
 function enrich() {
   for (const c of D().certs) { c._s = statusOf(c); c._left = c.expiry ? dayDiff(c.expiry, now()) : null; }
 }
@@ -173,7 +173,7 @@ function render() {
     </div>
   </header>
   ${S.demo ? '<div class="demo">โหมดตัวอย่าง — ข้อมูลจากไฟล์ตัวอย่าง 5 ใบ' + (S.demo.today ? `, สมมติวันนี้ = ${dL(S.demo.today)}` : '') + '</div>' : ''}
-  ${!S.data ? `<div class="empty"><h2>ยังไม่มีผลตรวจ</h2><p>กด “ตรวจตอนนี้” เพื่อให้ระบบดึงไฟล์จาก Google Drive มาอ่านครั้งแรก</p></div>` : `
+  ${!S.data ? `<div class="empty"><h2>ยังไม่มีผลตรวจ</h2><p>กด “ตรวจตอนนี้” เพื่อให้ระบบอ่านไฟล์จาก Dropbox ครั้งแรก</p></div>` : `
   ${alertBox(n)}
   <section class="kpis">
     <div class="kpi"><span>ใบรับจดแจ้งทั้งหมด</span><b>${n.all}</b></div>
@@ -248,13 +248,12 @@ function alertPopup() {
 
 // ---------- settings (admin) ----------
 async function settings() {
-  const cfg = { warn_days: 90, dropbox_path: '', drive_folder: '', ...(S.cfg || {}) };
+  const cfg = { warn_days: 90, dropbox_path: '', ...(S.cfg || {}) };
   const auth = await loadAuth();
   const draw = () => `<h2>ตั้งค่า</h2>
   <form id="cfgf" class="form">
     <label>เตือนล่วงหน้ากี่วันก่อนหมดอายุ<input name="warn_days" type="number" min="1" max="730" value="${esc(cfg.warn_days)}" required></label>
-    <label>โฟลเดอร์ใน Dropbox ที่เก็บใบรับจดแจ้ง<input name="dropbox_path" value="${esc(cfg.dropbox_path)}" placeholder="/เอกสาร อย./ใบรับจดแจ้ง"><small>ระบบคัดลอกไฟล์จากโฟลเดอร์นี้ (รวมโฟลเดอร์ย่อย) ไป Google Drive ทุก 3 ชั่วโมง · เว้นว่าง = ไม่คัดลอก</small></label>
-    <label>โฟลเดอร์ปลายทางใน Google Drive<input name="drive_folder" value="${esc(cfg.drive_folder)}" required><small>ชื่อโฟลเดอร์ย่อยชั้นแรก = ชื่อแบรนด์</small></label>
+    <label>โฟลเดอร์ใน Dropbox ที่เก็บใบรับจดแจ้ง<input name="dropbox_path" value="${esc(cfg.dropbox_path)}" placeholder="/2nk archives/งานทีม/E-Submission/ใบรับจดแจ้ง" required><small>ระบบอ่านอย่างเดียวจากโฟลเดอร์นี้ (รวมโฟลเดอร์ย่อย) ทุก 3 ชั่วโมง · ชื่อโฟลเดอร์ย่อยชั้นแรก = ชื่อแบรนด์</small></label>
     <div class="mrow"><button class="btn pri" type="submit">บันทึกการตั้งค่า</button></div>
   </form>
   <h3>ผู้ใช้</h3>
@@ -278,7 +277,7 @@ async function settings() {
   }, 'wide');
   $('#cfgf', layer).addEventListener('submit', async e => {
     e.preventDefault(); const fd = new FormData(e.target);
-    const next = { ...cfg, warn_days: +fd.get('warn_days'), dropbox_path: String(fd.get('dropbox_path')).trim(), drive_folder: String(fd.get('drive_folder')).trim() };
+    const next = { ...cfg, warn_days: +fd.get('warn_days'), dropbox_path: '/' + String(fd.get('dropbox_path')).trim().replace(/\\/g, '/').replace(/^.*?\/Dropbox(?=\/)/i, '').replace(/^\/+|\/+$/g, '') };
     try {
       if (S.demo) { S.cfg = next; } else {
         const cur = await S.gh.getText(S.sess.owner, S.sess.repo, 'config.json');
