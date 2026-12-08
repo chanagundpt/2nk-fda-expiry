@@ -27,7 +27,7 @@ html,body{margin:0;min-height:100%;color:var(--txt);font:15px/1.55 "IBM Plex San
 /* the landscape (Mt. Fuji at dusk, owner's photo) sits under a soft veil so text stays easy to read:
    a pale frost veil by day, a deep blue veil by night; the two veils cross-fade (opacity only) */
 body::before,body::after,#root::before{content:"";position:fixed;inset:0;pointer-events:none;transition:opacity 1.1s cubic-bezier(.4,0,.2,1)}
-body::before{z-index:-3;background:#2a3133 url(../img/bg.jpg?v=1.3.2) center 42%/cover no-repeat}
+body::before{z-index:-3;background:#2a3133 url(../img/bg.jpg?v=1.3.3) center 42%/cover no-repeat}
 body::after{z-index:-2;background:linear-gradient(180deg,rgba(238,242,243,.68) 0%,rgba(236,240,241,.55) 45%,rgba(238,242,243,.72) 100%)}
 #root::before{z-index:-1;opacity:0;background:linear-gradient(180deg,rgba(12,16,18,.50) 0%,rgba(12,16,18,.30) 45%,rgba(12,16,18,.55) 100%)}
 [data-mode=dark] body::after{opacity:0}
@@ -246,7 +246,7 @@ section.card{margin-bottom:16px}
 .hlist{list-style:none;margin:0;padding:0}.hlist li{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 8px;flex-wrap:wrap}
 .hlist li+li{border-top:1px solid var(--line)}.hlist li>div:first-child{min-width:0;flex:1 1 280px}.hlist b{display:block;font-weight:600}.hlist small{color:var(--mute);font-size:12.5px}
 .hmeta{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--mute)}.hmeta span{display:inline-flex;align-items:center;gap:5px}.hmeta svg{width:14px;height:14px}.hmeta b{color:var(--good)}.chip.mute,.chip.gray{background:var(--line);color:var(--mute)}
-.left{font-size:12.5px;font-weight:500;margin-left:7px;white-space:nowrap}.left.bad{color:var(--bad)}.left.warn{color:var(--warn)}.left.good,.left.mute{color:var(--mute)}
+.left{font-size:12.5px;font-weight:500;margin-left:7px;white-space:nowrap}.left.bad{color:var(--bad)}.left.warn{color:var(--warn)}.left.good,.left.mute{color:var(--mute)}.left.ver{color:var(--ver)}
 .flist{list-style:none;margin:0;padding:0;display:grid;gap:4px}
 .flink{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:13px;padding:4px 12px;border-radius:999px;background:var(--glass-2);border:1px solid var(--line);color:var(--txt);max-width:100%;cursor:pointer;text-align:left}
 .flink span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.flink svg{width:14px;height:14px;color:var(--acc)}

@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.2';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.2';
-import { GH, Conflict } from './github.js?v=1.3.2';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.3';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.3';
+import { GH, Conflict } from './github.js?v=1.3.3';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -421,7 +421,8 @@ function vNote(c) {
   const v = verOf(c); if (!v) return '';
   const t = { active: `อนุมัติ · สถานที่ ${v.location === 'ไม่ระบุ' ? 'unknown' : v.location} = ต่ออายุแล้ว (รอโหลดใบใหม่มาทับไฟล์เดิม)`, inactive: `${v.status} · สถานที่ ${v.location} = ไม่มีการต่ออายุ`,
     notfound: 'ไม่พบเลขนี้ในเว็บ อย.', unclear: `${v.status} · สถานที่ ${v.location} — ผลไม่ชัด ควรเปิดดูในเว็บ อย.`, error: 'เว็บ อย. ไม่ตอบ ลองตรวจใหม่' }[v.result] || '';
-  return `<div class="note ${v.result === 'active' ? 'ver' : v.result === 'inactive' ? '' : 'warn'}">${icon('shield')} ตรวจกับ อย. เมื่อ ${esc(when(v.at))} โดย ${esc(v.by || '-')}: ${esc(t)}</div>`;
+  const exp = v.fda_expiry_text ? ` · <b>หมดอายุตาม อย. ${esc(v.fda_expiry_text)}</b>` : '';
+  return `<div class="note ${v.result === 'active' ? 'ver' : v.result === 'inactive' ? '' : 'warn'}">${icon('shield')} ตรวจกับ อย. เมื่อ ${esc(when(v.at))} โดย ${esc(v.by || '-')}: ${esc(t)}${exp}</div>`;
 }
 function historyBox() {
   const h = S.ver.history || [];
@@ -439,6 +440,7 @@ function chip(c) {
   let left = '';
   if (c._left != null && c._s !== 'cancelled' && c._s !== 'verified') left = c._left < 0 ? `เกิน ${-c._left} วัน` : c._left === 0 ? 'หมดวันนี้' : `เหลือ ${c._left} วัน`;
   const v = verOf(c), odd = v && /notfound|unclear|error/.test(v.result);
+  if (c._s === 'verified' && v?.fda_expiry) left = `อย. ถึง ${dL(v.fda_expiry)}`;   // expiry date from the FDA detail page
   return `<span class="chip ${s.c}">${s.t}</span>${left ? `<span class="left ${s.c}">${left}</span>` : ''}`
     + (vPending(c) ? '<span class="vtag run" title="กำลังตรวจกับ อย. เบื้องหลัง"><span class="dot spin"></span>ตรวจกับ อย.</span>' : '')
     + (odd && !vPending(c) ? `<span class="vtag odd" title="${esc(v.result === 'notfound' ? 'ไม่พบเลขนี้ในเว็บ อย.' : (v.status || '') + ' · สถานที่ ' + (v.location || ''))}">อย.: ${v.result === 'notfound' ? 'ไม่พบ' : v.result === 'error' ? 'ไม่ตอบ' : 'ไม่ชัด'}</span>` : '');
@@ -471,7 +473,7 @@ function card(c) {
     ${c.name_th ? `<div class="th">${esc(c.name_th)}</div>` : ''}
     <dl>${FIELDS6.map(([k, f]) => `<div><dt>${k}</dt><dd>${f(c)}</dd></div>`).join('')}</dl>
     ${can ? `<div class="note">ยกเลิกการนำเข้าเมื่อ ${esc(when(can.at))} โดย ${esc(can.by || '-')}${can.fda ? ` · ผล อย.: ${esc(can.fda)}` : ''}</div>` : ''}
-    ${can?.fda ? '' : vNote(c)}
+    ${vNote(c)}
     ${probs.length ? `<div class="note warn">${probs.map(esc).join('<br>')}</div>` : ''}
     <div class="files">${c.files.map(f => `<button class="flink" data-open="${esc(f.path)}">${icon('file')}${esc(f.path.split('/').pop())}</button>`).join('')}</div>
   </article>`;
