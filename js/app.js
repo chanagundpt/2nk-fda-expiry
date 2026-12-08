@@ -1,18 +1,19 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.7';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.7';
-import { GH, Conflict } from './github.js?v=1.2.7';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.0';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.0';
+import { GH, Conflict } from './github.js?v=1.3.0';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
+const VERIFY_WF = 'verify.yml', VERIFY_PATH = 'data/verified.json';   // ตรวจสถานะกับเว็บ อย. (เบื้องหลัง บน GitHub Actions)
 const rm = matchMedia('(prefers-reduced-motion: reduce)');
 const motion = () => !rm.matches;
 
 const ST = {
   expired: { t: 'หมดอายุแล้ว', c: 'bad' }, soon: { t: 'ใกล้หมดอายุ', c: 'warn' }, ok: { t: 'ใช้ได้', c: 'good' },
-  unknown: { t: 'ไม่มีวันหมดอายุ', c: 'mute' }, cancelled: { t: 'ยกเลิกการนำเข้า', c: 'gray' },
+  unknown: { t: 'ไม่มีวันหมดอายุ', c: 'mute' }, verified: { t: 'ตรวจสอบแล้ว', c: 'ver' }, cancelled: { t: 'ยกเลิกการนำเข้า', c: 'gray' },
 };
 // The three companies. Taken from the importer named on the certificate; folder name "(2NK …)" when it is missing.
 const COS = [['', 'ทุกบริษัท'], ['trd', '2NK Trading Co., LTD.'], ['t17', '2NK Trading (2017) Co., LTD.'], ['agy', '2NK Agency Co., LTD.']];
@@ -22,20 +23,21 @@ const VIEWS = {
   all: { t: 'ใบรับจดแจ้งทั้งหมด', ic: 'list', d: 'ทุกใบที่ยังตรวจอยู่ (ไม่รวมที่ยกเลิกการนำเข้า)' },
   expired: { t: 'หมดอายุแล้ว', ic: 'x', d: 'เลยวันที่ “ให้ใช้ได้จนถึง” แล้ว' },
   soon: { t: 'ใกล้หมดอายุ', ic: 'clock', d: 'จะหมดอายุภายในจำนวนวันที่ตั้งไว้' },
+  verified: { t: 'ตรวจสอบแล้ว', ic: 'shield', d: 'ตรวจกับเว็บ อย. แล้ว: สถานะ “อนุมัติ” และสถานที่ “คงอยู่” = ต่ออายุแล้ว แต่ยังไม่ได้โหลดใบใหม่มา · เอาใบใหม่ทับไฟล์เดิมแล้วคัดลอกสำเนาจากคอม ใบจะกลับไปแยกตามวันหมดอายุเอง และเก็บไว้ในประวัติด้านล่าง' },
   ok: { t: 'ยังใช้ได้', ic: 'check', d: 'ยังไม่หมดอายุ' },
   review: { t: 'ต้องตรวจสอบ', ic: 'eye', d: 'อ่านข้อมูลจากไฟล์ได้ไม่ครบ หรือไฟล์ไม่ใช่ใบรับจดแจ้ง ควรเปิดไฟล์ดูอีกครั้ง' },
   cancelled: { t: 'ยกเลิกการนำเข้า', ic: 'ban', d: 'ไม่ตรวจวันหมดอายุและไม่แจ้งเตือน · ติ๊กเลือกแล้วกด “นำกลับมาตรวจ” ได้ทุกเมื่อ' },
   other: { t: 'ไฟล์อื่น', ic: 'folder', d: 'ไฟล์ในโฟลเดอร์ที่ไม่ใช่ใบรับจดแจ้ง' },
   settings: { t: 'ตั้งค่า', ic: 'gear' },
 };
-const LISTS = new Set(['all', 'expired', 'soon', 'ok', 'review', 'cancelled']);
+const LISTS = new Set(['all', 'expired', 'soon', 'verified', 'ok', 'review', 'cancelled']);
 const S = {
   sess: null, gh: null, data: null, cfg: null, run: null, demo: null, pcAt: null, pcWait: false,
   view: ls.get('fx.view', 'home'), co: ls.get('fx.co', ''), q: '', brand: '', sort: 'expiry', page: 0,
-  cancel: { items: {} }, removed: { items: {} }, sel: new Set(), list: [],
+  cancel: { items: {} }, removed: { items: {} }, ver: { items: {}, history: [] }, sel: new Set(), list: [],
+  vjob: ls.get('fx.vjob', null),   // คำสั่งตรวจกับ อย. ที่ยังรอผล { req, numbers, at }
 };
 if (!VIEWS[S.view]) S.view = 'home';   // a page that was removed (e.g. the old "ต่ออายุแล้ว")
-if (!VIEWS[S.view]) S.view = 'home';
 
 // ---------- icons ----------
 const P = {
@@ -48,6 +50,7 @@ const P = {
   repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  shield: '<path d="M12 3 5 6v5.5c0 4.3 3 8 7 9.5 4-1.5 7-5.2 7-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
@@ -132,6 +135,8 @@ const ckey = c => c.number || c.files[0].path;   // same key as tools/scan.py
 const entryMatches = (k, e, number, fl) => (number && k === number) || fl.some(x => (x.md5 && (e.md5s || []).includes(x.md5)) || (k === x.path && (!e.md5s?.length || (e.md5s || []).includes(x.md5))));
 const markOf = (items, number, fl) => { for (const [k, e] of Object.entries(items || {})) if (entryMatches(k, e, number, fl)) return e; return null; };
 const canOf = c => markOf(S.cancel.items, c.number, c.files);
+// FDA result for this certificate, as long as its file is still the one that was checked (new file = new certificate)
+const verOf = c => { const v = c.number && S.ver.items?.[c.number]; return v && (!v.md5s?.length || c.files.some(f => v.md5s.includes(f.md5))) ? v : null; };
 const md5sOf = x => (x.files ? x.files.map(f => f.md5) : [x.md5]).filter(Boolean);
 function coOf(c) {
   const imp = c.importer || c.holder || '';
@@ -147,6 +152,7 @@ function coOf(c) {
 const brandName = c => (c.brand || '').replace(/\s*\(\s*2NK[^)]*\)\s*$/i, '').trim() || c.brand || '-';
 function statusOf(c) {
   if (canOf(c)) return 'cancelled';
+  if (verOf(c)?.result === 'active') return 'verified';
   if (!c.expiry) return 'unknown';
   const left = dayDiff(c.expiry, now());
   if (left < 0) return 'expired';
@@ -161,7 +167,7 @@ function enrich() {
 const inCo = c => !S.co || c._co === S.co;
 const certsInCo = () => D().certs.filter(inCo);
 function counts(list = certsInCo()) {
-  const n = { all: 0, expired: 0, soon: 0, ok: 0, unknown: 0, review: 0, cancelled: 0 };
+  const n = { all: 0, expired: 0, soon: 0, verified: 0, ok: 0, unknown: 0, review: 0, cancelled: 0 };
   for (const c of list) { if (c._s !== 'cancelled') n.all++; n[c._s]++; if (needsReview(c)) n.review++; }
   n.other = (D().other_files || []).length;
   return n;
@@ -180,14 +186,16 @@ function visible() {
 async function loadData() {
   if (S.demo) { S.data = S.demo.data; enrich(); return; }
   const { owner, repo } = S.sess;
-  const [certs, cfg, can, rm] = await Promise.all([S.gh.getText(owner, repo, 'data/certs.json'), S.gh.getText(owner, repo, 'config.json'), S.gh.getText(owner, repo, CANCEL_PATH), S.gh.getText(owner, repo, REMOVE_PATH)]);
+  const [certs, cfg, can, rm, ver] = await Promise.all([S.gh.getText(owner, repo, 'data/certs.json'), S.gh.getText(owner, repo, 'config.json'), S.gh.getText(owner, repo, CANCEL_PATH), S.gh.getText(owner, repo, REMOVE_PATH), S.gh.getText(owner, repo, VERIFY_PATH)]);
+  S.ver = ver ? JSON.parse(ver.text) : {}; S.ver.items ||= {}; S.ver.history ||= [];
   S.data = certs ? JSON.parse(certs.text) : null;
   S.cancel = can ? JSON.parse(can.text) : { items: {} }; S.cancel.items ||= {};
   S.removed = rm ? JSON.parse(rm.text) : { items: {} }; S.removed.items ||= {};
   S.cfg = cfg ? JSON.parse(cfg.text) : {};
-  ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel, removed: S.removed });
+  saveCache();
   enrich();
 }
+const saveCache = () => ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel, removed: S.removed, ver: S.ver });
 async function loadRun() {
   if (S.demo) { S.run = { status: 'completed', conclusion: 'success', updated_at: new Date().toISOString() }; S.pcAt = new Date(Date.now() - 36e5).toISOString(); return; }
   try {
@@ -263,7 +271,7 @@ async function setRemoved(items, on, undoing = false) {
   const keyOf = x => x._key || (x.files ? ckey(x) : x.path);
   const apply = it => { for (const x of items) { const k = keyOf(x); if (on) it[k] = { at, by, name: x.name_en || x.name_th || x.path || '', number: x.number || '', brand: x.brand || '', file: x.files?.[0]?.path || x.path || '', md5s: md5sOf(x) }; else delete it[k]; } };
   if (S.demo) apply(S.removed.items);
-  else { S.removed = await saveList(REMOVE_PATH, apply, (on ? 'ลบออกจากระบบ ' : 'นำกลับเข้าระบบ ') + items.length + ' รายการ (' + by + ')'); ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel, removed: S.removed }); }
+  else { S.removed = await saveList(REMOVE_PATH, apply, (on ? 'ลบออกจากระบบ ' : 'นำกลับเข้าระบบ ') + items.length + ' รายการ (' + by + ')'); saveCache(); }
   S.sel.clear(); refresh();
   const msg = on ? `ลบ ${items.length} รายการออกจากระบบแล้ว` : `นำกลับเข้าระบบ ${items.length} รายการแล้ว`;
   if (undoing) toast(msg); else toast(msg, { act: 'เลิกทำ', onAct: () => setRemoved(items, !on, true).catch(fail) });
@@ -293,7 +301,7 @@ async function setCancelled(certs, on, undoing = false) {
         S.cancel = next; break;
       } catch (e) { if (!(e instanceof Conflict) || i >= 2) throw e; }
     }
-    ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel, removed: S.removed });
+    saveCache();
   }
   S.sel.clear(); refresh();
   const msg = on ? `ย้าย ${certs.length} ใบไปที่ “ยกเลิกการนำเข้า” แล้ว` : `นำกลับมาตรวจ ${certs.length} ใบแล้ว`;
@@ -311,12 +319,99 @@ function askCancel(certs, on) {
     { acts: { async go(b) { b.disabled = true; b.textContent = 'กำลังบันทึก…'; try { await setCancelled(certs, on); closeModal(); } catch (e) { b.disabled = false; b.textContent = 'ลองอีกครั้ง'; fail(e); } } } });
 }
 
+// ---------- ตรวจสถานะกับ อย. (เบื้องหลัง: workflow verify.yml ของ repo ข้อมูลค้นทีละเลขที่ cosmetica.fda.moph.go.th) ----------
+// อนุมัติ + สถานที่คงอยู่ → "ตรวจสอบแล้ว" · สิ้นอายุ/ยกเลิก → "ยกเลิกการนำเข้า" (verify.py เขียน cancelled.json) · ไม่พบ → อยู่ที่เดิม
+const vPending = c => !!(S.vjob && c.number && S.vjob.numbers.includes(c.number));
+function askVerify(certs) {
+  if (!certs.length) return;
+  if (S.vjob) return toast('กำลังตรวจชุดก่อนกับ อย. อยู่ รอให้เสร็จก่อน');
+  const ok = certs.filter(c => c.number), no = certs.length - ok.length;
+  if (!ok.length) return toast('ใบที่เลือกไม่มีเลขที่ใบรับจดแจ้ง ตรวจกับ อย. ไม่ได้');
+  const mins = Math.max(1, Math.ceil(ok.length * 3 / 60));
+  openModal(`<h2>${icon('shield')} ตรวจสถานะกับ อย. ${ok.length} ใบ?</h2>
+    <p>ระบบจะค้นเลขที่ทีละใบในเว็บ อย. (ค้นจากเลขที่แจ้ง) <b>เบื้องหลัง</b> — ใช้เวลาราว ${mins} นาที ปิดหน้านี้หรือทำอย่างอื่นต่อได้เลย</p>
+    <ul class="clist"><li><b class="tgood">อนุมัติ + สถานที่คงอยู่</b> → ย้ายไป “ตรวจสอบแล้ว” (ต่ออายุแล้ว รอโหลดใบใหม่)</li>
+    <li><b class="tbad">สิ้นอายุ / ยกเลิก / เพิกถอน</b> → ย้ายไป “ยกเลิกการนำเข้า”</li>
+    <li><span class="mute">ไม่พบในเว็บ อย. → อยู่ที่เดิม</span></li></ul>
+    ${no ? `<p class="mute small">ข้าม ${no} ใบที่ไม่มีเลขที่</p>` : ''}
+    <div class="mrow"><button class="btn" data-close>ไม่ใช่</button><button class="btn pri" data-act="go">${icon('shield')}เริ่มตรวจ</button></div>`,
+    { acts: { async go(b) { b.disabled = true; b.textContent = 'กำลังส่งคำสั่ง…'; try { await startVerify(ok); closeModal(); } catch (e) { b.disabled = false; b.textContent = 'ลองอีกครั้ง'; fail(e); } } } });
+}
+async function startVerify(certs) {
+  const numbers = [...new Set(certs.map(c => c.number))], req = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  if (!S.demo) {
+    const r = await S.gh.req('POST', `/repos/${S.sess.owner}/${S.sess.repo}/actions/workflows/${VERIFY_WF}/dispatches`,
+      { ref: 'main', inputs: { numbers: numbers.join(','), by: S.sess.name || S.sess.u, req } });
+    if (r.status === 403) throw new Error('โทเคนยังไม่มีสิทธิ์ Actions (Read and write) ของ repo ข้อมูล');
+    if (!r.ok) throw new Error('สั่งตรวจกับ อย. ไม่สำเร็จ ' + r.status);
+  }
+  S.vjob = { req, numbers, at: new Date().toISOString() }; ls.set('fx.vjob', S.vjob);
+  S.sel.clear(); refresh();
+  toast(`กำลังตรวจ ${numbers.length} ใบกับ อย. เบื้องหลัง`);
+  vPoll();
+}
+let vT;
+function vDone(msg) { clearInterval(vT); S.vjob = null; ls.set('fx.vjob', null); refresh(); if (msg) toast(msg); }
+function vPoll() {
+  clearInterval(vT);
+  if (S.demo) return (vT = setInterval(() => demoVerify(), 2500));
+  vT = setInterval(async () => {
+    const job = S.vjob; if (!job) return clearInterval(vT);
+    if (Date.now() - new Date(job.at) > 120 * 6e4) return vDone('ไม่ได้ผลตรวจกับ อย. (เกินเวลา) ลองสั่งใหม่อีกครั้ง');
+    try {
+      const v = await S.gh.getText(S.sess.owner, S.sess.repo, VERIFY_PATH), ver = v ? JSON.parse(v.text) : null;
+      if (ver?.last?.req === job.req) { await loadData(); return vDone(vSummary(ver.last.counts)); }
+      const r = await S.gh.req('GET', `/repos/${S.sess.owner}/${S.sess.repo}/actions/workflows/${VERIFY_WF}/runs?per_page=1`);
+      const run = r.ok ? (await r.json()).workflow_runs?.[0] : null;
+      if (run && run.status === 'completed' && run.conclusion !== 'success' && new Date(run.created_at) >= new Date(job.at) - 6e4) vDone('ตรวจกับ อย. ไม่สำเร็จ (เว็บ อย. อาจไม่ตอบ) ลองใหม่ภายหลัง');
+    } catch (e) { console.warn(e); }
+  }, 15000);
+}
+function vSummary(n = {}) {
+  const p = [];
+  if (n.active) p.push(`คงอยู่ ${n.active} ใบ`);
+  if (n.inactive) p.push(`ไม่ต่ออายุ ${n.inactive} ใบ`);
+  if (n.notfound || n.unclear || n.error) p.push(`ไม่ชัด ${(n.notfound || 0) + (n.unclear || 0) + (n.error || 0)} ใบ`);
+  return 'ตรวจกับ อย. เสร็จ: ' + (p.join(' · ') || 'ไม่มีผล');
+}
+// demo: no FDA — numbers ending in an odd digit come back "คงอยู่", even "สิ้นอายุ"
+function demoVerify() {
+  const job = S.vjob; if (!job) return clearInterval(vT);
+  const at = new Date().toISOString(), n = {};
+  for (const num of job.numbers) {
+    const c = D().certs.find(x => x.number === num), act = +num.slice(-1) % 2 === 1;
+    n[act ? 'active' : 'inactive'] = (n[act ? 'active' : 'inactive'] || 0) + 1;
+    const md5s = (c?.files || []).map(f => f.md5).filter(Boolean);
+    S.ver.items[num] = { result: act ? 'active' : 'inactive', status: act ? 'อนุมัติ' : 'สิ้นอายุ', location: act ? 'คงอยู่' : 'ยกเลิกสถานที่', at, by: 'ตัวอย่าง', md5s, expiry: c?.expiry };
+    if (!act) S.cancel.items[num] = { at, by: 'ตรวจกับ อย. (ตัวอย่าง)', name: c?.name_en || '', md5s, fda: 'สิ้นอายุ · สถานที่ ยกเลิกสถานที่' };
+  }
+  vDone(vSummary(n));
+}
+function vNote(c) {
+  const v = verOf(c); if (!v) return '';
+  const t = { active: 'อนุมัติ · สถานที่คงอยู่ = ต่ออายุแล้ว (รอโหลดใบใหม่มาทับไฟล์เดิม)', inactive: `${v.status} · สถานที่ ${v.location} = ไม่มีการต่ออายุ`,
+    notfound: 'ไม่พบเลขนี้ในเว็บ อย.', unclear: `${v.status} · สถานที่ ${v.location} — ผลไม่ชัด ควรเปิดดูในเว็บ อย.`, error: 'เว็บ อย. ไม่ตอบ ลองตรวจใหม่' }[v.result] || '';
+  return `<div class="note ${v.result === 'active' ? 'ver' : v.result === 'inactive' ? '' : 'warn'}">${icon('shield')} ตรวจกับ อย. เมื่อ ${esc(when(v.at))} โดย ${esc(v.by || '-')}: ${esc(t)}</div>`;
+}
+function historyBox() {
+  const h = S.ver.history || [];
+  return `<section class="card rv"><div class="ch2"><h3>ประวัติ: ตรวจแล้ว → อัปเดตไฟล์ใหม่แล้ว</h3><span class="mute small">${h.length} ใบ</span></div>
+    ${h.length ? `<ul class="hlist">${h.map(x => `<li><div><b>${esc(x.name || '-')}</b><small>${esc(x.brand || '')}${x.number ? ` · ${cpNo(x.number)}` : ''}</small></div>
+      <div class="hmeta"><span>${icon('shield')}ตรวจกับ อย. ${esc(dL((x.checked_at || '').slice(0, 10)))}${x.checked_by ? ` · ${esc(x.checked_by)}` : ''}</span>
+      <span>${icon('repeat')}อัปเดตไฟล์ ${esc(dL((x.updated_at || '').slice(0, 10)))}</span>
+      <span class="mono">${esc(dL(x.old_expiry) || '-')} → <b>${esc(dL(x.new_expiry) || '-')}</b></span></div></li>`).join('')}</ul>`
+      : `<div class="empty sm">${icon('clock')}<p>ยังไม่มี — เมื่อเอาใบใหม่ทับไฟล์ของใบที่ “ตรวจสอบแล้ว” และคัดลอกสำเนาจากคอม ใบนั้นจะขึ้นที่นี่</p></div>`}</section>`;
+}
+
 // ---------- small pieces ----------
 function chip(c) {
   const s = ST[c._s];
   let left = '';
-  if (c._left != null && c._s !== 'cancelled') left = c._left < 0 ? `เกิน ${-c._left} วัน` : c._left === 0 ? 'หมดวันนี้' : `เหลือ ${c._left} วัน`;
-  return `<span class="chip ${s.c}">${s.t}</span>${left ? `<span class="left ${s.c}">${left}</span>` : ''}`;
+  if (c._left != null && c._s !== 'cancelled' && c._s !== 'verified') left = c._left < 0 ? `เกิน ${-c._left} วัน` : c._left === 0 ? 'หมดวันนี้' : `เหลือ ${c._left} วัน`;
+  const v = verOf(c), odd = v && /notfound|unclear|error/.test(v.result);
+  return `<span class="chip ${s.c}">${s.t}</span>${left ? `<span class="left ${s.c}">${left}</span>` : ''}`
+    + (vPending(c) ? '<span class="vtag run" title="กำลังตรวจกับ อย. เบื้องหลัง"><span class="dot spin"></span>ตรวจกับ อย.</span>' : '')
+    + (odd && !vPending(c) ? `<span class="vtag odd" title="${esc(v.result === 'notfound' ? 'ไม่พบเลขนี้ในเว็บ อย.' : (v.status || '') + ' · สถานที่ ' + (v.location || ''))}">อย.: ${v.result === 'notfound' ? 'ไม่พบ' : v.result === 'error' ? 'ไม่ตอบ' : 'ไม่ชัด'}</span>` : '');
 }
 function runLine() {
   const r = S.run;
@@ -345,7 +440,8 @@ function card(c) {
     <h3>${esc(c.name_en || c.name_th || c.files[0].path)}</h3>
     ${c.name_th ? `<div class="th">${esc(c.name_th)}</div>` : ''}
     <dl>${FIELDS6.map(([k, f]) => `<div><dt>${k}</dt><dd>${f(c)}</dd></div>`).join('')}</dl>
-    ${can ? `<div class="note">ยกเลิกการนำเข้าเมื่อ ${esc(when(can.at))} โดย ${esc(can.by || '-')}</div>` : ''}
+    ${can ? `<div class="note">ยกเลิกการนำเข้าเมื่อ ${esc(when(can.at))} โดย ${esc(can.by || '-')}${can.fda ? ` · ผล อย.: ${esc(can.fda)}` : ''}</div>` : ''}
+    ${can?.fda ? '' : vNote(c)}
     ${probs.length ? `<div class="note warn">${probs.map(esc).join('<br>')}</div>` : ''}
     <div class="files">${c.files.map(f => `<button class="flink" data-open="${esc(f.path)}">${icon('file')}${esc(f.path.split('/').pop())}</button>`).join('')}</div>
   </article>`;
@@ -415,7 +511,7 @@ function bulkBar() {
     ${n ? `<button class="btn sm ghost" id="selclear">ล้างที่เลือก</button>` : ''}
     ${inCancel
       ? `<button class="btn sm pri" id="bulkrestore" ${n ? '' : 'disabled'}>${icon('repeat')}นำกลับมาตรวจ${n ? ` (${n})` : ''}</button>`
-      : `<button class="btn sm danger" id="bulkcancel" ${n ? '' : 'disabled'}>${icon('ban')}ยกเลิกการนำเข้า${n ? ` (${n})` : ''}</button>`}
+      : `${S.view === 'expired' || S.view === 'soon' ? `<button class="btn sm ver" id="bulkverify" ${n ? '' : 'disabled'} title="ค้นเลขที่ในเว็บ อย. เบื้องหลัง: คงอยู่ → ตรวจสอบแล้ว · สิ้นอายุ/ยกเลิก → ยกเลิกการนำเข้า">${icon('shield')}ตรวจสถานะการต่อใบรับจดแจ้ง${n ? ` (${n})` : ''}</button>` : ''}<button class="btn sm danger" id="bulkcancel" ${n ? '' : 'disabled'}>${icon('ban')}ยกเลิกการนำเข้า${n ? ` (${n})` : ''}</button>`}
     <button class="btn sm ghost" id="bulkremove" ${n ? '' : 'disabled'} title="ลบออกจากระบบ (ไม่ได้ลบไฟล์)">${icon('trash')}ลบ${n ? ` (${n})` : ''}</button>
   </div>`;
 }
@@ -438,7 +534,7 @@ function details(c) {
 }
 
 // ---------- shell ----------
-const navItems = () => ['home', 'all', 'expired', 'soon', 'ok', 'review', 'cancelled', 'other', ...(canEdit() ? ['settings'] : [])];
+const navItems = () => ['home', 'all', 'expired', 'soon', 'verified', 'ok', 'review', 'cancelled', 'other', ...(canEdit() ? ['settings'] : [])];
 const BNAV = [['home', 'ภาพรวม'], ['expired', 'หมดอายุ'], ['soon', 'ใกล้หมด'], ['all', 'ทั้งหมด']];
 function verBox(id) {
   return `<div class="verbox"><div><b>v${VERSION}</b><small>อัปเดต ${BUILT ? esc(when(BUILT)) : '-'}</small></div><button class="btn sm ghost" id="${id}" title="ตรวจสอบว่ามีเวอร์ชันใหม่หรือไม่">${icon('up')}<span>ตรวจสอบอัปเดต</span></button></div>`;
@@ -683,7 +779,8 @@ function viewList() {
   </div>
   <div class="count" id="cnt">${countText(list)}</div>
   <div class="rv">${bulkBar()}</div>
-  <div class="card rv tcard" id="tbl">${table(list, canEdit(), clampPage(list))}</div>`;
+  <div class="card rv tcard" id="tbl">${table(list, canEdit(), clampPage(list))}</div>
+  ${S.view === 'verified' ? historyBox() : ''}`;
 }
 const countText = list => `แสดง ${list.length.toLocaleString('en-US')} ใบ${S.brand ? ` · แบรนด์ ${esc(S.brand)}` : ''}${S.co ? ` · ${esc(CO_SHORT[S.co])}` : ''} · กดที่แถวเพื่อดูรายละเอียด`;
 const clampPage = list => (S.page = Math.max(0, Math.min(S.page || 0, Math.ceil(list.length / PAGE) - 1)));
@@ -759,6 +856,7 @@ root.addEventListener('click', e => {
   const picked = () => D().certs.filter(c => S.sel.has(ckey(c)));
   if (id === 'logout') return askLogout();
   if (id === 'bulkcancel') askCancel(picked(), true);
+  else if (id === 'bulkverify') askVerify(picked());
   else if (id === 'bulkremove') askRemove(picked());
   else if (id === 'bulkrestore') askCancel(picked(), false);
   else if (id === 'selclear') { S.sel.clear(); refreshSel(); }
@@ -938,7 +1036,7 @@ async function start() {
   if (!S.demo) S.gh = new GH(S.sess.token);
   if (S.view === 'settings' && !canEdit()) S.view = 'home';
   const cached = ls.get('fx.cache');
-  if (cached && !S.demo) { S.data = cached.data; S.cfg = cached.cfg; S.cancel = cached.cancel || { items: {} }; S.removed = cached.removed || { items: {} }; }
+  if (cached && !S.demo) { S.data = cached.data; S.cfg = cached.cfg; S.cancel = cached.cancel || { items: {} }; S.removed = cached.removed || { items: {} }; S.ver = cached.ver || { items: {}, history: [] }; }
   enrich(); shell(); updateShell(false);
   $('#view').innerHTML = cached || S.demo ? '' : '<div class="loading"><span class="dot spin"></span>กำลังโหลด…</div>';
   if (cached && !S.demo) drawView(true);
@@ -948,6 +1046,7 @@ async function start() {
   if (cached && !S.demo) drawView(false); else drawView(true);
   alertPopup();
   if (S.run && S.run.status !== 'completed') runNowPoll();
+  if (S.vjob) vPoll();
   setTimeout(() => checkUpdate(false), 4000);
 }
 
@@ -957,6 +1056,7 @@ async function start() {
   if (p.has('demo')) {
     const data = await (await fetch('./demo.json', { cache: 'no-store' })).json();
     S.demo = { data, today: p.get('today') || '' };
+    try { const v = await (await fetch('./demo-verified.json', { cache: 'no-store' })).json(); S.ver = v; S.ver.items ||= {}; S.ver.history ||= []; } catch {}
     S.sess = { u: 'demo', name: 'ตัวอย่าง', role: 'admin' };
     return start();
   }
