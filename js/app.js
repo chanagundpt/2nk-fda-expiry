@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.1';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.1';
-import { GH, Conflict } from './github.js?v=1.2.1';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.2';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.2';
+import { GH, Conflict } from './github.js?v=1.2.2';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -120,6 +120,12 @@ const isApplication = c => /^คำขอจดแจ้ง/.test(c.form || '');
 const warnDays = () => +(S.cfg?.warn_days ?? D().warn_days ?? 90);
 const now = () => S.demo?.today || today();
 const ckey = c => c.number || c.files[0].path;   // same key as tools/scan.py
+// an entry of removed.json / cancelled.json matches a certificate (or a file) like marked() in tools/scan.py:
+// same number · or any file with the same content (md5) · or same path when the entry has no md5 (older entries)
+const entryMatches = (k, e, number, fl) => (number && k === number) || fl.some(x => (x.md5 && (e.md5s || []).includes(x.md5)) || (k === x.path && (!e.md5s?.length || (e.md5s || []).includes(x.md5))));
+const markOf = (items, number, fl) => { for (const [k, e] of Object.entries(items || {})) if (entryMatches(k, e, number, fl)) return e; return null; };
+const canOf = c => markOf(S.cancel.items, c.number, c.files);
+const md5sOf = x => (x.files ? x.files.map(f => f.md5) : [x.md5]).filter(Boolean);
 function coOf(c) {
   const imp = c.importer || c.holder || '';
   if (/2017/.test(imp)) return 't17';
@@ -133,7 +139,7 @@ function coOf(c) {
 }
 const brandName = c => (c.brand || '').replace(/\s*\(\s*2NK[^)]*\)\s*$/i, '').trim() || c.brand || '-';
 function statusOf(c) {
-  if (S.cancel.items[ckey(c)]) return 'cancelled';
+  if (canOf(c)) return 'cancelled';
   if (!c.expiry) return 'unknown';
   const left = dayDiff(c.expiry, now());
   if (left < 0) return 'expired';
@@ -142,7 +148,7 @@ function statusOf(c) {
 const needsReview = c => c._s !== 'cancelled' && (!!(c.problems && c.problems.length) || !c.expiry);
 function enrich() {
   const rm = S.removed.items, src = S.data;
-  VD = src ? { ...src, certs: (src.certs || []).filter(c => !isApplication(c) && !rm[ckey(c)]), other_files: (src.other_files || []).filter(f => !rm[f.path] && !/คำขอจดแจ้ง/.test((f.problems || []).join(' '))) } : null;
+  VD = src ? { ...src, certs: (src.certs || []).filter(c => !isApplication(c) && !markOf(rm, c.number, c.files)), other_files: (src.other_files || []).filter(f => !markOf(rm, '', [f]) && !/คำขอจดแจ้ง/.test((f.problems || []).join(' '))) } : null;
   for (const c of D().certs) { c._s = statusOf(c); c._left = c.expiry ? dayDiff(c.expiry, now()) : null; c._co = coOf(c); c._b = brandName(c); }
 }
 const inCo = c => !S.co || c._co === S.co;
@@ -248,7 +254,7 @@ async function setRemoved(items, on, undoing = false) {
   if (!items.length) return;
   const by = S.sess.name || S.sess.u, at = new Date().toISOString();
   const keyOf = x => x._key || (x.files ? ckey(x) : x.path);
-  const apply = it => { for (const x of items) { const k = keyOf(x); if (on) it[k] = { at, by, name: x.name_en || x.name_th || x.path || '', number: x.number || '', brand: x.brand || '', file: x.files?.[0]?.path || x.path || '' }; else delete it[k]; } };
+  const apply = it => { for (const x of items) { const k = keyOf(x); if (on) it[k] = { at, by, name: x.name_en || x.name_th || x.path || '', number: x.number || '', brand: x.brand || '', file: x.files?.[0]?.path || x.path || '', md5s: md5sOf(x) }; else delete it[k]; } };
   if (S.demo) apply(S.removed.items);
   else { S.removed = await saveList(REMOVE_PATH, apply, (on ? 'ลบออกจากระบบ ' : 'นำกลับเข้าระบบ ') + items.length + ' รายการ (' + by + ')'); ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel, removed: S.removed }); }
   S.sel.clear(); refresh();
@@ -267,7 +273,7 @@ function askRemove(items) {
 async function setCancelled(certs, on, undoing = false) {
   if (!certs.length) return;
   const by = S.sess.name || S.sess.u, at = new Date().toISOString();
-  const apply = items => { for (const c of certs) { const k = ckey(c); if (on) items[k] = { at, by, name: c.name_en || c.name_th || '', brand: c.brand || '' }; else delete items[k]; } };
+  const apply = items => { for (const c of certs) { if (on) items[ckey(c)] = { at, by, name: c.name_en || c.name_th || '', brand: c.brand || '', md5s: md5sOf(c) }; else for (const [k, e] of Object.entries(items)) if (entryMatches(k, e, c.number, c.files)) delete items[k]; } };
   if (S.demo) apply(S.cancel.items);
   else {
     for (let i = 0; ; i++) {
@@ -326,7 +332,7 @@ const FIELDS6 = [
   ['ที่ตั้งสถานที่ผลิต', c => esc(c.site || '-')],
 ];
 function card(c) {
-  const probs = (c.problems || []).filter(Boolean), can = S.cancel.items[ckey(c)];
+  const probs = (c.problems || []).filter(Boolean), can = canOf(c);
   return `<article class="cert s-${c._s}">
     <div class="ch">${chip(c)}<span class="tag">${esc(c._b)}</span>${c._co ? `<span class="tag">${esc(CO_SHORT[c._co])}</span>` : ''}</div>
     <h3>${esc(c.name_en || c.name_th || c.files[0].path)}</h3>
@@ -401,7 +407,7 @@ function refreshSel() {
   });
 }
 function details(c) {
-  const on = !!S.cancel.items[ckey(c)];
+  const on = !!canOf(c);
   openModal(`${card(c)}
     <div class="mrow sticky">${canEdit() ? `<button class="btn ghost" data-act="rm" style="margin-right:auto">${icon('trash')}ลบออกจากระบบ</button>` : ''}${canEdit() ? (on ? `<button class="btn pri" data-act="tog">${icon('repeat')}นำกลับมาตรวจ</button>` : `<button class="btn danger" data-act="tog">${icon('ban')}ยกเลิกการนำเข้า</button>`) : ''}<button class="btn" data-close>ปิด</button></div>`,
     { acts: { tog() { closeModal(); setTimeout(() => askCancel([c], !on), motion() ? 270 : 0); }, rm() { closeModal(); setTimeout(() => askRemove([c]), motion() ? 270 : 0); } } }, 'wide');
@@ -620,7 +626,7 @@ function drawTable() { // search / brand / sort: only the table changes
 function viewOther() {
   const other = D().other_files || [];
   return `${head('ไฟล์อื่น', 'ไฟล์ในโฟลเดอร์ที่ระบบไม่นับเป็นใบรับจดแจ้ง (เช่น เอกสารอื่น ป้าย รูปภาพ) ถ้ามีใบรับจดแจ้งหลุดมาอยู่ในนี้ แปลว่าอ่านไฟล์ไม่ได้ แจ้งแก้ไขได้')}
-  <div class="card rv">${other.length ? `<ul class="flist">${other.map(f => `<li class="frow"><button class="flink" data-open="${esc(f.path)}">${icon('file')}<span>${esc(f.path)}</span></button>${canEdit() ? `<button class="ib rm" data-rmfile="${esc(f.path)}" title="ลบออกจากระบบ (ไม่ได้ลบไฟล์)" aria-label="ลบออกจากระบบ">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>` : `<div class="empty sm">${icon('check')}<p>ไม่มีไฟล์อื่น</p></div>`}</div>`;
+  <div class="card rv">${other.length ? `<ul class="flist">${other.map(f => `<li class="frow"><button class="flink" data-open="${esc(f.path)}">${icon('file')}<span>${esc(f.path)}</span></button>${canEdit() ? `<button class="ib rm" data-rmfile="${esc(f.path)}" data-md5="${esc(f.md5 || '')}" title="ลบออกจากระบบ (ไม่ได้ลบไฟล์)" aria-label="ลบออกจากระบบ">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>` : `<div class="empty sm">${icon('check')}<p>ไม่มีไฟล์อื่น</p></div>`}</div>`;
 }
 function viewSettings() {
   const cfg = { warn_days: 90, ...(S.cfg || {}) };
@@ -668,7 +674,7 @@ root.addEventListener('click', e => {
   const co = e.target.closest('[data-co]'); if (co) return setCo(co.dataset.co);
   const br = e.target.closest('[data-brand]'); if (br) { S.brand = br.dataset.brand; return go('expired'); }
   const li = e.target.closest('.ulist li[data-key]'); if (li) { const c = D().certs.find(x => ckey(x) === li.dataset.key); if (c) details(c); return; }
-  const rmf = e.target.closest('[data-rmfile]'); if (rmf) return askRemove([{ path: rmf.dataset.rmfile }]);
+  const rmf = e.target.closest('[data-rmfile]'); if (rmf) return askRemove([{ path: rmf.dataset.rmfile, md5: rmf.dataset.md5 }]);
   const rst = e.target.closest('[data-restore]'); if (rst) { const k = rst.dataset.restore; return setRemoved([{ ...S.removed.items[k], _key: k }], false).catch(fail); }
   const del = e.target.closest('[data-deluser]'); if (del) return delUser(del.dataset.deluser);
   const tr = e.target.closest('#view tbody tr[data-i]'); if (tr) { const c = S.list?.[+tr.dataset.i]; if (c) details(c); return; }
