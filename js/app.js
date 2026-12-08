@@ -1,16 +1,19 @@
 // Screens: first-time setup, login, the certificate list with alerts, settings.
-import { VERSION, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.0.4';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.0.4';
-import { GH } from './github.js?v=1.0.4';
+import { VERSION, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.0.5';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.0.5';
+import { GH, Conflict } from './github.js?v=1.0.5';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml';
 const ST = {
   expired: { t: 'หมดอายุแล้ว', c: 'bad' }, soon: { t: 'ใกล้หมดอายุ', c: 'warn' }, ok: { t: 'ใช้ได้', c: 'good' },
-  renewed: { t: 'ต่ออายุแล้ว', c: 'mute' }, unknown: { t: 'อ่านวันที่ไม่ได้', c: 'mute' },
+  renewed: { t: 'ต่ออายุแล้ว', c: 'mute' }, unknown: { t: 'อ่านวันที่ไม่ได้', c: 'mute' }, cancelled: { t: 'ยกเลิกการนำเข้า', c: 'gray' },
 };
-const FILTERS = [['all', 'ทั้งหมด'], ['expired', 'หมดอายุ'], ['soon', 'ใกล้หมด'], ['ok', 'ใช้ได้'], ['renewed', 'ต่ออายุแล้ว'], ['review', 'ต้องตรวจสอบ']];
-const S = { sess: null, gh: null, data: null, cfg: null, run: null, q: '', f: ls.get('fx.f', 'all'), brand: '', sort: 'expiry', demo: null };
+const FILTERS = [['all', 'ทั้งหมด'], ['expired', 'หมดอายุ'], ['soon', 'ใกล้หมด'], ['ok', 'ใช้ได้'], ['renewed', 'ต่ออายุแล้ว'], ['review', 'ต้องตรวจสอบ'], ['cancelled', 'ยกเลิกการนำเข้า']];
+const S = { sess: null, gh: null, data: null, cfg: null, run: null, q: '', f: ls.get('fx.f', 'all'), brand: '', sort: 'expiry', demo: null,
+  cancel: { items: {} }, sel: new Set() };
+const CANCEL_PATH = 'data/cancelled.json';
+const ckey = c => c.number || c.files[0].path;   // same key as tools/scan.py
 
 // ---------- small UI helpers ----------
 let toastT;
@@ -27,6 +30,7 @@ function openModal(html, handlers = {}, cls = '') {
 function closeModal() { const m = M; M = null; layer.innerHTML = ''; m?.onClose?.(); }
 layer.addEventListener('click', e => {
   const op = e.target.closest('[data-open]'); if (op) return openFile(op.dataset.open);
+  const tr = e.target.closest('.ptbl tbody tr'); if (tr) { const c = M?.rows?.[+tr.dataset.i]; if (c) return details(c); }
   if (e.target.matches('[data-ov]') || e.target.closest('[data-close]')) return closeModal();
   const b = e.target.closest('[data-act]'); if (b && M?.acts?.[b.dataset.act]) M.acts[b.dataset.act](b, e);
 });
@@ -53,24 +57,25 @@ const warnDays = () => +(S.cfg?.warn_days ?? D().warn_days ?? 90);
 const now = () => S.demo?.today || today();
 // status is recomputed on the device so it is right even between checks
 function statusOf(c) {
+  if (S.cancel.items[ckey(c)]) return 'cancelled';
   if (c.status === 'renewed') return 'renewed';
   if (!c.expiry) return 'unknown';
   const left = dayDiff(c.expiry, now());
   if (left < 0) return c.renewed_by ? 'renewed' : 'expired';
   return left <= warnDays() ? 'soon' : 'ok';
 }
-const needsReview = c => !!(c.problems && c.problems.length) || !c.expiry;
+const needsReview = c => c._s !== 'cancelled' && (!!(c.problems && c.problems.length) || !c.expiry);
 function enrich() {
   for (const c of D().certs) { c._s = statusOf(c); c._left = c.expiry ? dayDiff(c.expiry, now()) : null; }
 }
 function counts() {
-  const n = { all: 0, expired: 0, soon: 0, ok: 0, renewed: 0, unknown: 0, review: 0 };
-  for (const c of D().certs) { n.all++; n[c._s]++; if (needsReview(c)) n.review++; }
+  const n = { all: 0, expired: 0, soon: 0, ok: 0, renewed: 0, unknown: 0, review: 0, cancelled: 0 };
+  for (const c of D().certs) { if (c._s !== 'cancelled') n.all++; n[c._s]++; if (needsReview(c)) n.review++; }
   return n;
 }
 function visible() {
   const q = S.q.trim().toLowerCase();
-  let list = D().certs.filter(c => (S.f === 'all' || (S.f === 'review' ? needsReview(c) : c._s === S.f)) && (!S.brand || c.brand === S.brand));
+  let list = D().certs.filter(c => (S.f === 'all' ? c._s !== 'cancelled' : S.f === 'review' ? needsReview(c) : c._s === S.f) && (!S.brand || c.brand === S.brand));
   if (q) list = list.filter(c => [c.number, c.name_en, c.name_th, c.manufacturer, c.site, c.brand, c.country, ...c.files.map(f => f.path)].join(' ').toLowerCase().includes(q));
   const k = S.sort;
   list.sort((a, b) => k === 'name' ? (a.name_en || '').localeCompare(b.name_en || '') : k === 'brand' ? (a.brand + a.name_en).localeCompare(b.brand + b.name_en) : (a.expiry || '9999').localeCompare(b.expiry || '9999'));
@@ -80,10 +85,11 @@ function visible() {
 async function loadData() {
   if (S.demo) { S.data = S.demo.data; enrich(); return; }
   const { owner, repo } = S.sess;
-  const [certs, cfg] = await Promise.all([S.gh.getText(owner, repo, 'data/certs.json'), S.gh.getText(owner, repo, 'config.json')]);
+  const [certs, cfg, can] = await Promise.all([S.gh.getText(owner, repo, 'data/certs.json'), S.gh.getText(owner, repo, 'config.json'), S.gh.getText(owner, repo, CANCEL_PATH)]);
   S.data = certs ? JSON.parse(certs.text) : null;
+  S.cancel = can ? JSON.parse(can.text) : { items: {} }; S.cancel.items ||= {};
   S.cfg = cfg ? JSON.parse(cfg.text) : {}; S.cfgSha = cfg?.sha;
-  ls.set('fx.cache', { data: S.data, cfg: S.cfg });
+  ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel });
   enrich();
 }
 async function loadRun() {
@@ -114,6 +120,39 @@ async function runNow() {
   }, 15000);
 }
 
+// "ยกเลิกการนำเข้า": kept in data/cancelled.json of the data repo; the daily check skips these (no expiry check, no alerts)
+async function setCancelled(certs, on) {
+  if (!certs.length) return;
+  const by = S.sess.name || S.sess.u, at = new Date().toISOString();
+  const apply = items => { for (const c of certs) { const k = ckey(c); if (on) items[k] = { at, by, name: c.name_en || c.name_th || '', brand: c.brand || '' }; else delete items[k]; } };
+  if (S.demo) { apply(S.cancel.items); }
+  else {
+    for (let i = 0; ; i++) {
+      const cur = await S.gh.getText(S.sess.owner, S.sess.repo, CANCEL_PATH);
+      const next = cur ? JSON.parse(cur.text) : { items: {} }; next.items ||= {};
+      apply(next.items);
+      try {
+        await S.gh.putText(S.sess.owner, S.sess.repo, CANCEL_PATH, JSON.stringify(next, null, 1) + '\n', cur?.sha,
+          (on ? 'ยกเลิกการนำเข้า ' : 'นำกลับมาตรวจ ') + certs.length + ' ใบ (' + by + ')');
+        S.cancel = next; break;
+      } catch (e) { if (!(e instanceof Conflict) || i >= 2) throw e; }
+    }
+    ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel });
+  }
+  S.sel.clear(); enrich(); render();
+  toast(on ? `ย้าย ${certs.length} ใบไปหมวด “ยกเลิกการนำเข้า” แล้ว — ไม่ตรวจวันหมดอายุและไม่แจ้งเตือนอีก` : `นำกลับมาตรวจ ${certs.length} ใบแล้ว`);
+}
+function askCancel(certs, on) {
+  if (!certs.length) return;
+  const list = certs.slice(0, 8).map(c => `<li>${esc(c.name_en || c.name_th || c.files[0].path)} <span class="mute mono">${esc(c.number || '')}</span></li>`).join('') + (certs.length > 8 ? `<li class="mute">…และอีก ${certs.length - 8} ใบ</li>` : '');
+  openModal(on
+    ? `<h2>ยกเลิกการนำเข้า ${certs.length} ใบ?</h2><ul class="clist">${list}</ul><p class="mute">ใบเหล่านี้จะย้ายไปหมวด “ยกเลิกการนำเข้า” ระบบจะไม่ตรวจวันหมดอายุและไม่แจ้งเตือนอีก (กดนำกลับมาตรวจได้ทุกเมื่อ)</p>
+       <div class="mrow"><button class="btn" data-close>ไม่ใช่</button><button class="btn danger" data-act="go">ยกเลิกการนำเข้า</button></div>`
+    : `<h2>นำกลับมาตรวจ ${certs.length} ใบ?</h2><ul class="clist">${list}</ul><p class="mute">ระบบจะกลับมาตรวจวันหมดอายุและแจ้งเตือนใบเหล่านี้ตามปกติ</p>
+       <div class="mrow"><button class="btn" data-close>ไม่ใช่</button><button class="btn pri" data-act="go">นำกลับมาตรวจ</button></div>`,
+    { acts: { async go(b) { b.disabled = true; b.textContent = 'กำลังบันทึก…'; try { await setCancelled(certs, on); closeModal(); } catch (e) { b.disabled = false; b.textContent = 'ลองอีกครั้ง'; fail(e); } } } });
+}
+
 // ---------- rendering ----------
 function pcLine() {
   if (S.demo) return '';
@@ -132,7 +171,7 @@ function runLine() {
 function chip(c) {
   const s = ST[c._s];
   let left = '';
-  if (c._left != null && c._s !== 'renewed') left = c._left < 0 ? `เกินมา ${-c._left} วัน` : c._left === 0 ? 'หมดอายุวันนี้' : `เหลือ ${c._left} วัน`;
+  if (c._left != null && c._s !== 'renewed' && c._s !== 'cancelled') left = c._left < 0 ? `เกินมา ${-c._left} วัน` : c._left === 0 ? 'หมดอายุวันนี้' : `เหลือ ${c._left} วัน`;
   return `<span class="chip ${s.c}">${s.t}</span>${left ? `<span class="left ${s.c}">${left}</span>` : ''}`;
 }
 const fileLinks = c => c.files.map(f => `<button class="flink" data-open="${esc(f.path)}">${icon('file')}${esc(f.path.split('/').pop())}</button>`).join('');
@@ -151,11 +190,67 @@ function card(c) {
     <h3>${esc(c.name_en || c.name_th || c.files[0].path)}</h3>
     ${c.name_th ? `<div class="th">${esc(c.name_th)}</div>` : ''}
     <dl>${FIELDS6.map(([k, f]) => `<div><dt>${k}</dt><dd>${f(c)}</dd></div>`).join('')}</dl>
+    ${S.cancel.items[ckey(c)] ? `<div class="note">ยกเลิกการนำเข้าเมื่อ ${esc(when(S.cancel.items[ckey(c)].at))} โดย ${esc(S.cancel.items[ckey(c)].by || '-')}</div>` : ''}
     ${c.renewed_by ? `<div class="note">มีใบใหม่แล้ว: <b class="mono">${esc(c.renewed_by)}</b></div>` : ''}
     ${probs.length ? `<div class="note warn">${probs.map(esc).join('<br>')}</div>` : ''}
     <div class="files">${fileLinks(c)}</div>
   </article>`;
 }
+// Excel-like list: one line per certificate, details in a pop-up on click
+const COLS = [
+  ['สถานะ', c => `${chip(c)}${needsReview(c) ? `<span class="pb" title="${esc((c.problems || []).join(' / ') || 'อ่านวันหมดอายุไม่ได้')}">⚠</span>` : ''}`, 'st'],
+  ['แบรนด์', c => esc(c.brand), 'br'],
+  ['ใบรับจดแจ้งเลขที่', c => `<span class="mono">${esc(c.number || '-')}</span>`, 'no'],
+  ['ออกให้ ณ วันที่', c => esc(c.issued_text || dL(c.issued)), 'dt'],
+  ['ให้ใช้ได้จนถึงวันที่', c => `<b class="${ST[c._s].c === 'bad' ? 'tbad' : ST[c._s].c === 'warn' ? 'twarn' : ''}">${esc(c.expiry_text || dL(c.expiry))}</b>`, 'dt'],
+  ['ชื่อการค้าและชื่อเครื่องสำอาง (อังกฤษ)', c => esc(c.name_en || c.name_th || '-'), 'nm'],
+  ['ชื่อผู้ผลิตต่างประเทศ', c => esc(c.manufacturer || '-'), 'mf'],
+  ['ที่ตั้งสถานที่ผลิต', c => esc(c.site || '-'), 'si'],
+];
+const canEdit = () => S.sess?.role === 'admin';
+function row(c, i, pick) {
+  const k = ckey(c);
+  return `<tr class="s-${c._s}${S.sel.has(k) ? ' on' : ''}" data-i="${i}">
+    ${pick ? `<td class="ck"><input type="checkbox" data-k="${esc(k)}" ${S.sel.has(k) ? 'checked' : ''} aria-label="เลือก"></td>` : ''}
+    ${COLS.map(([h, f, cl]) => `<td class="${cl}" title="${esc(String(f(c)).replace(/<[^>]+>/g, ''))}">${f(c)}</td>`).join('')}
+    <td class="fl">${c.files.map(f => `<button class="ib" data-open="${esc(f.path)}" title="${esc(f.path)}">${icon('file')}</button>`).join('')}</td>
+  </tr>`;
+}
+function table(list, pick = canEdit()) {
+  if (!list.length) return '<div class="empty sm">ไม่มีรายการที่ตรงเงื่อนไข</div>';
+  const keys = list.map(ckey), all = keys.length && keys.every(k => S.sel.has(k));
+  return `<div class="tw"><table class="tbl">
+    <thead><tr>${pick ? `<th class="ck"><input type="checkbox" id="ckall" ${all ? 'checked' : ''} aria-label="เลือกทั้งหมดที่แสดง" title="เลือกทั้งหมดที่แสดง"></th>` : ''}${COLS.map(([h, , cl]) => `<th class="${cl}">${h}</th>`).join('')}<th class="fl">ไฟล์</th></tr></thead>
+    <tbody>${list.map((c, i) => row(c, i, pick)).join('')}</tbody></table></div>`;
+}
+function bulkBar() {
+  const n = S.sel.size;
+  if (!canEdit()) return '<div id="bulk"></div>';
+  const inCancel = S.f === 'cancelled';
+  return `<div id="bulk" class="bulk ${n ? 'on' : ''}">
+    <span>${n ? `เลือกแล้ว <b>${n}</b> ใบ` : 'ติ๊กเลือกรายการ แล้วกดปุ่มเพื่อทำพร้อมกันทั้งหมด'}</span>
+    ${n ? `<button class="btn sm" id="selclear">ล้างที่เลือก</button>` : ''}
+    ${inCancel
+      ? `<button class="btn sm pri" id="bulkrestore" ${n ? '' : 'disabled'}>นำกลับมาตรวจ${n ? ` (${n})` : ''}</button>`
+      : `<button class="btn sm danger" id="bulkcancel" ${n ? '' : 'disabled'}>ยกเลิกการนำเข้า${n ? ` (${n})` : ''}</button>`}
+  </div>`;
+}
+function refreshSel() {
+  const b = $('#bulk'); if (b) b.outerHTML = bulkBar();
+  const list = S.list || [], all = $('#ckall');
+  if (all) all.checked = list.length > 0 && list.every(c => S.sel.has(ckey(c)));
+  root.querySelectorAll('tbody tr').forEach(tr => {
+    const on = !!list[+tr.dataset.i] && S.sel.has(ckey(list[+tr.dataset.i]));
+    tr.classList.toggle('on', on); const cb = tr.querySelector('td.ck input'); if (cb) cb.checked = on;
+  });
+}
+function details(c) {
+  const on = !!S.cancel.items[ckey(c)];
+  openModal(`<div class="plist">${card(c)}</div>
+    <div class="mrow sticky">${canEdit() ? (on ? `<button class="btn pri" data-act="tog">นำกลับมาตรวจ</button>` : `<button class="btn danger" data-act="tog">ยกเลิกการนำเข้า</button>`) : ''}<button class="btn" data-close>ปิด</button></div>`,
+    { acts: { tog() { closeModal(); askCancel([c], !on); } } }, 'wide');
+}
+
 function alertBox(n) {
   if (!n.expired && !n.soon) return '';
   const parts = [];
@@ -169,9 +264,11 @@ function seg(n) {
 function render() {
   if (!S.sess) return;
   const n = counts(), list = visible();
+  S.list = list;
   const brands = [...new Set(D().certs.map(c => c.brand).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const other = D().other_files || [];
   const admin = S.sess.role === 'admin';
+  const tw = $('.tw'), twX = tw?.scrollLeft || 0, twY = tw?.scrollTop || 0;
   const scrollY = window.scrollY, focus = document.activeElement?.id, selS = document.activeElement?.selectionStart;
   root.innerHTML = `<div class="app">
   <header class="top">
@@ -202,12 +299,14 @@ function render() {
       <button class="btn" id="csv">${icon('dl')}<span>Excel</span></button>
     </div>
   </section>
-  <div class="count mute">แสดง ${list.length} จาก ${n.all} ใบ</div>
-  <section class="grid">${list.map(card).join('') || '<div class="empty sm">ไม่มีรายการที่ตรงเงื่อนไข</div>'}</section>
+  <div class="count mute">แสดง ${list.length} ใบ${S.f === 'all' && n.cancelled ? ` · ไม่รวมที่ยกเลิกการนำเข้า ${n.cancelled} ใบ` : ''} · กดที่แถวเพื่อดูรายละเอียด</div>
+  ${bulkBar()}
+  <section class="grid">${table(list)}</section>
   ${other.length ? `<details class="other"><summary>ไฟล์อื่นในโฟลเดอร์ที่ไม่ใช่ใบรับจดแจ้ง (${other.length})</summary><ul>${other.map(f => `<li><button class="flink" data-open="${esc(f.path)}">${icon('file')}${esc(f.path)}</button>${f.problems?.length ? ` <span class="mute">— ${esc(f.problems.join(', '))}</span>` : ''}</li>`).join('')}</ul><p class="mute">ถ้ามีใบรับจดแจ้งหลุดมาอยู่ในนี้ แปลว่าอ่านไฟล์ไม่ได้ ให้แจ้งแก้ไขได้</p></details>` : ''}`}
   <footer class="mute">v${VERSION} · ${esc(S.sess.name)}${S.sess.role === 'admin' ? ' (ผู้ดูแล)' : ''}</footer>
 </div>`;
   window.scrollTo(0, scrollY);
+  const tw2 = $('.tw'); if (tw2) { tw2.scrollLeft = twX; tw2.scrollTop = twY; }
   if (focus) { const el = document.getElementById(focus); if (el) { el.focus(); if (selS != null && el.setSelectionRange) try { el.setSelectionRange(selS, selS); } catch { } } }
   glide(false);
 }
@@ -240,10 +339,18 @@ async function openFile(path) {
 
 root.addEventListener('click', e => {
   const op = e.target.closest('[data-open]'); if (op) return openFile(op.dataset.open);
+  if (e.target.matches('input[type=checkbox]')) return;
+  const cell = e.target.closest('td.ck'); if (cell) { $('input', cell)?.click(); return; }
   const f = e.target.closest('[data-f]');
-  if (f) { S.f = f.dataset.f; ls.set('fx.f', S.f); render(); glide(true); if (f.classList.contains('al')) $('.grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+  if (f) { if (S.f !== f.dataset.f) S.sel.clear(); S.f = f.dataset.f; ls.set('fx.f', S.f); render(); glide(true); if (f.classList.contains('al')) $('.grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   const id = e.target.closest('button')?.id;
-  if (id === 'pccopy') pcCopy();
+  const tr = !id && e.target.closest('tbody tr');
+  if (tr) { const c = S.list?.[+tr.dataset.i]; if (c) details(c); return; }
+  const picked = () => D().certs.filter(c => S.sel.has(ckey(c)));
+  if (id === 'bulkcancel') askCancel(picked(), true);
+  else if (id === 'bulkrestore') askCancel(picked(), false);
+  else if (id === 'selclear') { S.sel.clear(); render(); }
+  else if (id === 'pccopy') pcCopy();
   else if (id === 'run') runNow().catch(fail);
   else if (id === 'mode') applyMode(document.documentElement.dataset.mode === 'light' ? 'dark' : 'light');
   else if (id === 'logout') { logout(); location.reload(); }
@@ -252,7 +359,9 @@ root.addEventListener('click', e => {
 });
 root.addEventListener('input', debounce(e => { if (e.target.id === 'q') { S.q = e.target.value; render(); } }, 200));
 root.addEventListener('change', e => {
-  if (e.target.id === 'brand') { S.brand = e.target.value; render(); }
+  if (e.target.id === 'ckall') { for (const c of S.list || []) e.target.checked ? S.sel.add(ckey(c)) : S.sel.delete(ckey(c)); return refreshSel(); }
+  if (e.target.matches('td.ck input')) { const k = e.target.dataset.k; e.target.checked ? S.sel.add(k) : S.sel.delete(k); return refreshSel(); }
+  if (e.target.id === 'brand') { S.brand = e.target.value; S.sel.clear(); render(); }
   if (e.target.id === 'sort') { S.sort = e.target.value; render(); }
 });
 window.addEventListener('resize', debounce(() => glide(false), 100));
@@ -272,8 +381,9 @@ function alertPopup() {
   sessionStorage.setItem('fx.alerted', '1');
   const ne = bad.filter(c => c._s === 'expired').length;
   openModal(`<h2 class="${ne ? 'tbad' : 'twarn'}">${icon('bell')} ${ne ? `พบใบรับจดแจ้งหมดอายุ ${ne} ใบ` : ''}${ne && bad.length - ne ? ' · ' : ''}${bad.length - ne ? `ใกล้หมดอายุ ${bad.length - ne} ใบ` : ''}</h2>
-    <div class="plist">${bad.map(card).join('')}</div>
-    <div class="mrow sticky"><button class="btn pri" data-close>รับทราบ</button></div>`, {}, 'wide');
+    <div class="ptbl">${table(bad, false)}</div>
+    <p class="mute" style="font-size:13.5px">ใบที่เลิกนำเข้าแล้ว: ติ๊กเลือกในรายการ แล้วกด “ยกเลิกการนำเข้า” ระบบจะไม่แจ้งเตือนอีก</p>
+    <div class="mrow sticky"><button class="btn pri" data-close>รับทราบ</button></div>`, { rows: bad }, 'wide');
 }
 
 // ---------- settings (admin) ----------
@@ -375,7 +485,7 @@ async function start() {
   if (!S.demo) S.gh = new GH(S.sess.token);
   root.innerHTML = '<div class="loading"><span class="dot spin"></span>กำลังโหลด…</div>';
   const cached = ls.get('fx.cache');
-  if (cached && !S.demo) { S.data = cached.data; S.cfg = cached.cfg; enrich(); render(); }
+  if (cached && !S.demo) { S.data = cached.data; S.cfg = cached.cfg; S.cancel = cached.cancel || { items: {} }; enrich(); render(); }
   try { await Promise.all([loadData(), loadRun()]); }
   catch (e) { if (/โทเคน/.test(e.message)) { logout(); return showLogin(e.message); } fail(e); }
   render(); alertPopup();
