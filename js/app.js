@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.4';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.4';
-import { GH, Conflict } from './github.js?v=1.3.4';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.5';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.5';
+import { GH, Conflict } from './github.js?v=1.3.5';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -23,7 +23,7 @@ const VIEWS = {
   all: { t: 'ใบรับจดแจ้งทั้งหมด', ic: 'list', d: 'ทุกใบที่ยังตรวจอยู่ (ไม่รวมที่ยกเลิกการนำเข้า)' },
   expired: { t: 'หมดอายุแล้ว', ic: 'x', d: 'เลยวันที่ “ให้ใช้ได้จนถึง” แล้ว' },
   soon: { t: 'ใกล้หมดอายุ', ic: 'clock', d: 'จะหมดอายุภายในจำนวนวันที่ตั้งไว้' },
-  verified: { t: 'ตรวจสอบแล้ว', ic: 'shield', d: 'ตรวจกับเว็บ อย. แล้ว: สถานะ “อนุมัติ” (สถานที่ คงอยู่ หรือ unknown) = ต่ออายุแล้ว แต่ยังไม่ได้โหลดใบใหม่มา · เอาใบใหม่ทับไฟล์เดิมแล้วกด “update FDA” ใบจะกลับไปแยกตามวันหมดอายุเอง และเก็บไว้ในประวัติด้านล่าง' },
+  verified: { t: 'ตรวจสอบแล้ว', ic: 'shield', d: 'ตรวจกับเว็บ อย. แล้ว: สถานะ “อนุมัติ” และวันหมดอายุตาม อย. ไกลกว่าในไฟล์ = ต่ออายุแล้ว แต่ยังไม่ได้โหลดใบใหม่มา · เอาใบใหม่ทับไฟล์เดิมแล้วกด “update FDA” ใบจะกลับไปแยกตามวันหมดอายุเอง และเก็บไว้ในประวัติด้านล่าง' },
   ok: { t: 'ยังใช้ได้', ic: 'check', d: 'ยังไม่หมดอายุ' },
   review: { t: 'ต้องตรวจสอบ', ic: 'eye', d: 'อ่านข้อมูลจากไฟล์ได้ไม่ครบ หรือไฟล์ไม่ใช่ใบรับจดแจ้ง ควรเปิดไฟล์ดูอีกครั้ง' },
   cancelled: { t: 'ยกเลิกการนำเข้า', ic: 'ban', d: 'ไม่ตรวจวันหมดอายุและไม่แจ้งเตือน · ติ๊กเลือกแล้วกด “นำกลับมาตรวจ” ได้ทุกเมื่อ' },
@@ -322,7 +322,8 @@ function askVerify(certs) {
   const mins = Math.max(1, Math.ceil(ok.length * 3 / 60));
   openModal(`<h2>${icon('shield')} ตรวจสถานะกับ อย. ${ok.length} ใบ?</h2>
     <p>ระบบจะค้นเลขที่ทีละใบในเว็บ อย. (ค้นจากเลขที่แจ้ง) <b>เบื้องหลัง</b> — ใช้เวลาราว ${mins} นาที ปิดหน้านี้หรือทำอย่างอื่นต่อได้เลย</p>
-    <ul class="clist"><li><b class="tgood">อนุมัติ</b> (สถานที่ คงอยู่ หรือ unknown) → ย้ายไป “ตรวจสอบแล้ว” (ต่ออายุแล้ว รอโหลดใบใหม่)</li>
+    <ul class="clist"><li><b class="tgood">อนุมัติ + วันหมดอายุตาม อย. ไกลกว่าในไฟล์</b> → ต่ออายุแล้ว ย้ายไป “ตรวจสอบแล้ว” (รอโหลดใบใหม่)</li>
+    <li><b class="twarn">อนุมัติ แต่วันหมดอายุเท่ากับในไฟล์</b> → ยังไม่ได้ต่อ อยู่ที่เดิม (ป้าย “อย.: ยังไม่ต่ออายุ”)</li>
     <li><b class="tbad">สิ้นอายุ / ยกเลิก / เพิกถอน</b> → ย้ายไป “ยกเลิกการนำเข้า”</li>
     <li><span class="mute">ไม่พบในเว็บ อย. → อยู่ที่เดิม</span></li></ul>
     ${no ? `<p class="mute small">ข้าม ${no} ใบที่ไม่มีเลขที่</p>` : ''}
@@ -362,7 +363,7 @@ function drawProg() {
   $('.vpbar i', el).style.transform = `scaleX(${p ? Math.max(.02, done / total) : 0})`;
   $('.vps', el).textContent = !p ? 'รอเครื่องเริ่มงาน… (ปิดหน้านี้ได้ ระบบตรวจต่อเอง)'
     : done >= total ? 'ค้นครบแล้ว กำลังบันทึกผล…'
-    : [n.active && `คงอยู่ ${n.active}`, n.inactive && `ไม่ต่ออายุ ${n.inactive}`, odd && `ไม่ชัด ${odd}`].filter(Boolean).join(' · ') || 'เริ่มค้นแล้ว…';
+    : [n.active && `ต่อแล้ว ${n.active}`, n.notrenewed && `ยังไม่ต่อ ${n.notrenewed}`, n.inactive && `ไม่ต่ออายุ ${n.inactive}`, odd && `ไม่ชัด ${odd}`].filter(Boolean).join(' · ') || 'เริ่มค้นแล้ว…';
 }
 function vPoll() {
   clearInterval(vT); drawProg();
@@ -385,33 +386,35 @@ function vPoll() {
 }
 function vSummary(n = {}) {
   const p = [];
-  if (n.active) p.push(`คงอยู่ ${n.active} ใบ`);
+  if (n.active) p.push(`ต่อแล้ว ${n.active} ใบ`);
+  if (n.notrenewed) p.push(`ยังไม่ต่อ ${n.notrenewed} ใบ`);
   if (n.inactive) p.push(`ไม่ต่ออายุ ${n.inactive} ใบ`);
   if (n.notfound || n.unclear || n.error) p.push(`ไม่ชัด ${(n.notfound || 0) + (n.unclear || 0) + (n.error || 0)} ใบ`);
   return 'ตรวจกับ อย. เสร็จ: ' + (p.join(' · ') || 'ไม่มีผล');
 }
 // demo: no FDA — numbers ending in an odd digit come back "คงอยู่", even "สิ้นอายุ"
-function demoVerify(k) {
+function demoVerify(k) {   // demo: odd last digit = renewed (every third = not yet), even = expired at FDA
   const job = S.vjob; if (!job) return clearInterval(vT);
+  const kind = num => +num.slice(-1) % 2 ? (+num.slice(-2, -1) % 3 ? 'active' : 'notrenewed') : 'inactive';
   const total = job.numbers.length, done = Math.min(total, Math.max(0, k - 2));   // k 1–2: waiting for the machine
   if (k > 2 && done <= total && k <= total + 3) {
-    const counts = {}; for (const num of job.numbers.slice(0, done)) { const a = +num.slice(-1) % 2 ? 'active' : 'inactive'; counts[a] = (counts[a] || 0) + 1; }
+    const counts = {}; for (const num of job.numbers.slice(0, done)) counts[kind(num)] = (counts[kind(num)] || 0) + 1;
     S.vprog = { req: job.req, total, done, counts }; drawProg();
   }
   if (k <= total + 3) return;
   const at = new Date().toISOString(), n = {};
   for (const num of job.numbers) {
-    const c = D().certs.find(x => x.number === num), act = +num.slice(-1) % 2 === 1;
-    n[act ? 'active' : 'inactive'] = (n[act ? 'active' : 'inactive'] || 0) + 1;
-    const md5s = (c?.files || []).map(f => f.md5).filter(Boolean);
-    S.ver.items[num] = { result: act ? 'active' : 'inactive', status: act ? 'อนุมัติ' : 'สิ้นอายุ', location: act ? 'คงอยู่' : 'ยกเลิกสถานที่', at, by: 'ตัวอย่าง', md5s, expiry: c?.expiry };
-    if (!act) S.cancel.items[num] = { at, by: 'ตรวจกับ อย. (ตัวอย่าง)', name: c?.name_en || '', md5s, fda: 'สิ้นอายุ · สถานที่ ยกเลิกสถานที่' };
+    const c = D().certs.find(x => x.number === num), r = kind(num), md5s = (c?.files || []).map(f => f.md5).filter(Boolean);
+    n[r] = (n[r] || 0) + 1;
+    S.ver.items[num] = { result: r, status: r === 'inactive' ? 'สิ้นอายุ' : 'อนุมัติ', location: 'คงอยู่', at, by: 'ตัวอย่าง', md5s, expiry: c?.expiry };
+    if (r === 'inactive') S.cancel.items[num] = { at, by: 'ตรวจกับ อย. (ตัวอย่าง)', name: c?.name_en || '', md5s, fda: 'สิ้นอายุ · สถานที่ คงอยู่' };
   }
   vDone(vSummary(n));
 }
 function vNote(c) {
   const v = verOf(c); if (!v) return '';
-  const t = { active: `อนุมัติ · สถานที่ ${v.location === 'ไม่ระบุ' ? 'unknown' : v.location} = ต่ออายุแล้ว (รอโหลดใบใหม่มาทับไฟล์เดิม)`, inactive: `${v.status} · สถานที่ ${v.location} = ไม่มีการต่ออายุ`,
+  const t = { active: `อนุมัติ · สถานที่ ${v.location === 'ไม่ระบุ' ? 'unknown' : v.location} = ต่ออายุแล้ว (วันหมดอายุตาม อย. ไกลกว่าในไฟล์ · รอโหลดใบใหม่มาทับไฟล์เดิม)`,
+    notrenewed: 'อนุมัติ แต่วันหมดอายุตาม อย. เท่ากับในไฟล์ = ยังไม่ได้ต่ออายุ', inactive: `${v.status} · สถานที่ ${v.location} = ไม่มีการต่ออายุ`,
     notfound: 'ไม่พบเลขนี้ในเว็บ อย.', unclear: `${v.status} · สถานที่ ${v.location} — ผลไม่ชัด ควรเปิดดูในเว็บ อย.`, error: 'เว็บ อย. ไม่ตอบ ลองตรวจใหม่' }[v.result] || '';
   const exp = v.fda_expiry_text ? ` · <b>หมดอายุตาม อย. ${esc(v.fda_expiry_text)}</b>` : '';
   return `<div class="note ${v.result === 'active' ? 'ver' : v.result === 'inactive' ? '' : 'warn'}">${icon('shield')} ตรวจกับ อย. เมื่อ ${esc(when(v.at))} โดย ${esc(v.by || '-')}: ${esc(t)}${exp}</div>`;
@@ -431,12 +434,12 @@ function chip(c) {
   const s = ST[c._s];
   let left = '';
   if (c._left != null && c._s !== 'cancelled' && c._s !== 'verified') left = c._left < 0 ? `เกิน ${-c._left} วัน` : c._left === 0 ? 'หมดวันนี้' : `เหลือ ${c._left} วัน`;
-  const v = verOf(c), odd = v && /notfound|unclear|error/.test(v.result);
+  const v = verOf(c), odd = v && /notfound|unclear|error|notrenewed/.test(v.result);
   if (c._s === 'verified' && v?.fda_expiry) left = `อย. ถึง ${dL(v.fda_expiry)}`;
-  else if (c._fda && left) left += ' (ตาม อย.)';   // counted from the FDA expiry date, not the file's   // expiry date from the FDA detail page
+  else if (c._fda && left) left += ' (ตาม อย.)';   // counted from the FDA expiry date, not the file's
   return `<span class="chip ${s.c}">${s.t}</span>${left ? `<span class="left ${s.c}">${left}</span>` : ''}`
     + (vPending(c) ? '<span class="vtag run" title="กำลังตรวจกับ อย. เบื้องหลัง"><span class="dot spin"></span>ตรวจกับ อย.</span>' : '')
-    + (odd && !vPending(c) ? `<span class="vtag odd" title="${esc(v.result === 'notfound' ? 'ไม่พบเลขนี้ในเว็บ อย.' : (v.status || '') + ' · สถานที่ ' + (v.location || ''))}">อย.: ${v.result === 'notfound' ? 'ไม่พบ' : v.result === 'error' ? 'ไม่ตอบ' : 'ไม่ชัด'}</span>` : '');
+    + (odd && !vPending(c) ? `<span class="vtag odd" title="${esc(v.result === 'notrenewed' ? 'วันหมดอายุตาม อย. ' + (v.fda_expiry_text || '') + ' เท่ากับในไฟล์' : v.result === 'notfound' ? 'ไม่พบเลขนี้ในเว็บ อย.' : (v.status || '') + ' · สถานที่ ' + (v.location || ''))}">อย.: ${{ notfound: 'ไม่พบ', error: 'ไม่ตอบ', notrenewed: 'ยังไม่ต่ออายุ' }[v.result] || 'ไม่ชัด'}</span>` : '');
 }
 function runLine() {
   const r = S.run;
