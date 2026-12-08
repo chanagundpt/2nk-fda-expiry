@@ -1,18 +1,18 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.1.0';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.1.0';
-import { GH, Conflict } from './github.js?v=1.1.0';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.0';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.0';
+import { GH, Conflict } from './github.js?v=1.2.0';
 
 const root = $('#root'), layer = $('#layer');
-const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json';
+const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
 const rm = matchMedia('(prefers-reduced-motion: reduce)');
 const motion = () => !rm.matches;
 
 const ST = {
   expired: { t: 'หมดอายุแล้ว', c: 'bad' }, soon: { t: 'ใกล้หมดอายุ', c: 'warn' }, ok: { t: 'ใช้ได้', c: 'good' },
-  renewed: { t: 'ต่ออายุแล้ว', c: 'mute' }, unknown: { t: 'ไม่มีวันหมดอายุ', c: 'mute' }, cancelled: { t: 'ยกเลิกการนำเข้า', c: 'gray' },
+  unknown: { t: 'ไม่มีวันหมดอายุ', c: 'mute' }, cancelled: { t: 'ยกเลิกการนำเข้า', c: 'gray' },
 };
 // The three companies. Taken from the importer named on the certificate; folder name "(2NK …)" when it is missing.
 const COS = [['', 'ทุกบริษัท'], ['trd', '2NK Trading Co., LTD.'], ['t17', '2NK Trading (2017) Co., LTD.'], ['agy', '2NK Agency Co., LTD.']];
@@ -20,21 +20,21 @@ const CO_SHORT = { trd: '2NK Trading', t17: '2NK Trading (2017)', agy: '2NK Agen
 const VIEWS = {
   home: { t: 'ภาพรวม', ic: 'home' },
   all: { t: 'ใบรับจดแจ้งทั้งหมด', ic: 'list', d: 'ทุกใบที่ยังตรวจอยู่ (ไม่รวมที่ยกเลิกการนำเข้า)' },
-  expired: { t: 'หมดอายุแล้ว', ic: 'x', d: 'เลยวันที่ “ให้ใช้ได้จนถึง” แล้ว และยังไม่มีใบใหม่ของสินค้าเดียวกัน' },
+  expired: { t: 'หมดอายุแล้ว', ic: 'x', d: 'เลยวันที่ “ให้ใช้ได้จนถึง” แล้ว' },
   soon: { t: 'ใกล้หมดอายุ', ic: 'clock', d: 'จะหมดอายุภายในจำนวนวันที่ตั้งไว้' },
   ok: { t: 'ยังใช้ได้', ic: 'check', d: 'ยังไม่หมดอายุ' },
-  renewed: { t: 'ต่ออายุแล้ว', ic: 'repeat', d: 'ใบเก่าที่หมดแล้ว แต่มีใบใหม่ของสินค้าชื่อเดียวกันที่ยังใช้ได้' },
   review: { t: 'ต้องตรวจสอบ', ic: 'eye', d: 'อ่านข้อมูลจากไฟล์ได้ไม่ครบ หรือไฟล์ไม่ใช่ใบรับจดแจ้ง ควรเปิดไฟล์ดูอีกครั้ง' },
   cancelled: { t: 'ยกเลิกการนำเข้า', ic: 'ban', d: 'ไม่ตรวจวันหมดอายุและไม่แจ้งเตือน · ติ๊กเลือกแล้วกด “นำกลับมาตรวจ” ได้ทุกเมื่อ' },
   other: { t: 'ไฟล์อื่น', ic: 'folder', d: 'ไฟล์ในโฟลเดอร์ที่ไม่ใช่ใบรับจดแจ้ง' },
   settings: { t: 'ตั้งค่า', ic: 'gear' },
 };
-const LISTS = new Set(['all', 'expired', 'soon', 'ok', 'renewed', 'review', 'cancelled']);
+const LISTS = new Set(['all', 'expired', 'soon', 'ok', 'review', 'cancelled']);
 const S = {
   sess: null, gh: null, data: null, cfg: null, run: null, demo: null, pcAt: null, pcWait: false,
   view: ls.get('fx.view', 'home'), co: ls.get('fx.co', ''), q: '', brand: '', sort: 'expiry',
-  cancel: { items: {} }, sel: new Set(), list: [],
+  cancel: { items: {} }, removed: { items: {} }, sel: new Set(), list: [],
 };
+if (!VIEWS[S.view]) S.view = 'home';   // a page that was removed (e.g. the old "ต่ออายุแล้ว")
 if (!VIEWS[S.view]) S.view = 'home';
 
 // ---------- icons ----------
@@ -44,6 +44,7 @@ const P = {
   x: '<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  trash: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
   repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
@@ -92,6 +93,7 @@ function closeModal() {
   m?.onClose?.();
 }
 layer.addEventListener('click', e => {
+  const cp = e.target.closest('[data-copy]'); if (cp) return copyText(cp.dataset.copy, cp);
   const op = e.target.closest('[data-open]'); if (op) return openFile(op.dataset.open);
   const g = e.target.closest('[data-go]'); if (g) { closeModal(); return go(g.dataset.go); }
   const co = e.target.closest('[data-co]'); if (co) { closeModal(); return setCo(co.dataset.co); }
@@ -106,13 +108,15 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && M) closeMo
 function applyMode(m) {
   if (m === undefined) m = ls.get('fx.mode2', 'light'); else ls.set('fx.mode2', m);
   document.documentElement.dataset.mode = m;
-  $('meta[name=theme-color]')?.setAttribute('content', m === 'dark' ? '#0d1326' : '#dfe5ea');
+  $('meta[name=theme-color]')?.setAttribute('content', m === 'dark' ? '#121b26' : '#e3e9ec');
   const b = $('#mode'); if (b) b.innerHTML = icon(m === 'dark' ? 'sun' : 'moon');
 }
 applyMode();
 
 // ---------- data ----------
-const D = () => S.data || { certs: [], counts: {}, other_files: [] };
+let VD = null;   // S.data minus application forms (คำขอจดแจ้ง) and what the owner deleted
+const D = () => VD || S.data || { certs: [], counts: {}, other_files: [] };
+const isApplication = c => /^คำขอจดแจ้ง/.test(c.form || '');
 const warnDays = () => +(S.cfg?.warn_days ?? D().warn_days ?? 90);
 const now = () => S.demo?.today || today();
 const ckey = c => c.number || c.files[0].path;   // same key as tools/scan.py
@@ -130,20 +134,21 @@ function coOf(c) {
 const brandName = c => (c.brand || '').replace(/\s*\(\s*2NK[^)]*\)\s*$/i, '').trim() || c.brand || '-';
 function statusOf(c) {
   if (S.cancel.items[ckey(c)]) return 'cancelled';
-  if (c.status === 'renewed') return 'renewed';
   if (!c.expiry) return 'unknown';
   const left = dayDiff(c.expiry, now());
-  if (left < 0) return c.renewed_by ? 'renewed' : 'expired';
+  if (left < 0) return 'expired';
   return left <= warnDays() ? 'soon' : 'ok';
 }
 const needsReview = c => c._s !== 'cancelled' && (!!(c.problems && c.problems.length) || !c.expiry);
 function enrich() {
+  const rm = S.removed.items, src = S.data;
+  VD = src ? { ...src, certs: (src.certs || []).filter(c => !isApplication(c) && !rm[ckey(c)]), other_files: (src.other_files || []).filter(f => !rm[f.path] && !/คำขอจดแจ้ง/.test((f.problems || []).join(' '))) } : null;
   for (const c of D().certs) { c._s = statusOf(c); c._left = c.expiry ? dayDiff(c.expiry, now()) : null; c._co = coOf(c); c._b = brandName(c); }
 }
 const inCo = c => !S.co || c._co === S.co;
 const certsInCo = () => D().certs.filter(inCo);
 function counts(list = certsInCo()) {
-  const n = { all: 0, expired: 0, soon: 0, ok: 0, renewed: 0, unknown: 0, review: 0, cancelled: 0 };
+  const n = { all: 0, expired: 0, soon: 0, ok: 0, unknown: 0, review: 0, cancelled: 0 };
   for (const c of list) { if (c._s !== 'cancelled') n.all++; n[c._s]++; if (needsReview(c)) n.review++; }
   n.other = (D().other_files || []).length;
   return n;
@@ -162,11 +167,12 @@ function visible() {
 async function loadData() {
   if (S.demo) { S.data = S.demo.data; enrich(); return; }
   const { owner, repo } = S.sess;
-  const [certs, cfg, can] = await Promise.all([S.gh.getText(owner, repo, 'data/certs.json'), S.gh.getText(owner, repo, 'config.json'), S.gh.getText(owner, repo, CANCEL_PATH)]);
+  const [certs, cfg, can, rm] = await Promise.all([S.gh.getText(owner, repo, 'data/certs.json'), S.gh.getText(owner, repo, 'config.json'), S.gh.getText(owner, repo, CANCEL_PATH), S.gh.getText(owner, repo, REMOVE_PATH)]);
   S.data = certs ? JSON.parse(certs.text) : null;
   S.cancel = can ? JSON.parse(can.text) : { items: {} }; S.cancel.items ||= {};
+  S.removed = rm ? JSON.parse(rm.text) : { items: {} }; S.removed.items ||= {};
   S.cfg = cfg ? JSON.parse(cfg.text) : {};
-  ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel });
+  ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel, removed: S.removed });
   enrich();
 }
 async function loadRun() {
@@ -227,6 +233,36 @@ function pcCopy() {
   }, 10000);
 }
 
+async function saveList(path, apply, msg) {
+  for (let i = 0; ; i++) {
+    const cur = await S.gh.getText(S.sess.owner, S.sess.repo, path);
+    const next = cur ? JSON.parse(cur.text) : { items: {} }; next.items ||= {};
+    apply(next.items);
+    try { await S.gh.putText(S.sess.owner, S.sess.repo, path, JSON.stringify(next, null, 1) + '\n', cur?.sha, msg); return next; }
+    catch (e) { if (!(e instanceof Conflict) || i >= 2) throw e; }
+  }
+}
+// ---------- ลบออกจากระบบ (data/removed.json; the check skips these forever — no file anywhere is deleted) ----------
+// items: certificates (key = ckey) or other files ({ path }) — key = path
+async function setRemoved(items, on, undoing = false) {
+  if (!items.length) return;
+  const by = S.sess.name || S.sess.u, at = new Date().toISOString();
+  const keyOf = x => x._key || (x.files ? ckey(x) : x.path);
+  const apply = it => { for (const x of items) { const k = keyOf(x); if (on) it[k] = { at, by, name: x.name_en || x.name_th || x.path || '', number: x.number || '', brand: x.brand || '', file: x.files?.[0]?.path || x.path || '' }; else delete it[k]; } };
+  if (S.demo) apply(S.removed.items);
+  else { S.removed = await saveList(REMOVE_PATH, apply, (on ? 'ลบออกจากระบบ ' : 'นำกลับเข้าระบบ ') + items.length + ' รายการ (' + by + ')'); ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel, removed: S.removed }); }
+  S.sel.clear(); refresh();
+  const msg = on ? `ลบ ${items.length} รายการออกจากระบบแล้ว` : `นำกลับเข้าระบบ ${items.length} รายการแล้ว`;
+  if (undoing) toast(msg); else toast(msg, { act: 'เลิกทำ', onAct: () => setRemoved(items, !on, true).catch(fail) });
+}
+function askRemove(items) {
+  if (!items.length) return;
+  const list = items.slice(0, 8).map(x => `<li>${esc(x.name_en || x.name_th || x.files?.[0]?.path || x.path)} <span class="mute mono">${esc(x.number || '')}</span></li>`).join('') + (items.length > 8 ? `<li class="mute">…และอีก ${items.length - 8} รายการ</li>` : '');
+  openModal(`<h2>${icon('trash')} ลบ ${items.length} รายการออกจากระบบ?</h2><ul class="clist">${list}</ul>
+    <p class="mute">รายการนี้จะหายจากทุกหน้า และไม่กลับเข้ามาอีกแม้คอมจะส่งไฟล์เดิมมา · <b>ไม่ได้ลบไฟล์ใน Dropbox หรือในคอม</b> · นำกลับได้ที่ ตั้งค่า → รายการที่ลบออก</p>
+    <div class="mrow"><button class="btn" data-close>ไม่ใช่</button><button class="btn danger" data-act="go">${icon('trash')}ลบออกจากระบบ</button></div>`,
+    { acts: { async go(b) { b.disabled = true; b.textContent = 'กำลังบันทึก…'; try { await setRemoved(items, true); closeModal(); } catch (e) { b.disabled = false; b.textContent = 'ลองอีกครั้ง'; fail(e); } } } });
+}
 // ---------- ยกเลิกการนำเข้า (data/cancelled.json in the data repo; the daily check skips these) ----------
 async function setCancelled(certs, on, undoing = false) {
   if (!certs.length) return;
@@ -244,7 +280,7 @@ async function setCancelled(certs, on, undoing = false) {
         S.cancel = next; break;
       } catch (e) { if (!(e instanceof Conflict) || i >= 2) throw e; }
     }
-    ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel });
+    ls.set('fx.cache', { data: S.data, cfg: S.cfg, cancel: S.cancel, removed: S.removed });
   }
   S.sel.clear(); refresh();
   const msg = on ? `ย้าย ${certs.length} ใบไปที่ “ยกเลิกการนำเข้า” แล้ว` : `นำกลับมาตรวจ ${certs.length} ใบแล้ว`;
@@ -266,7 +302,7 @@ function askCancel(certs, on) {
 function chip(c) {
   const s = ST[c._s];
   let left = '';
-  if (c._left != null && c._s !== 'renewed' && c._s !== 'cancelled') left = c._left < 0 ? `เกิน ${-c._left} วัน` : c._left === 0 ? 'หมดวันนี้' : `เหลือ ${c._left} วัน`;
+  if (c._left != null && c._s !== 'cancelled') left = c._left < 0 ? `เกิน ${-c._left} วัน` : c._left === 0 ? 'หมดวันนี้' : `เหลือ ${c._left} วัน`;
   return `<span class="chip ${s.c}">${s.t}</span>${left ? `<span class="left ${s.c}">${left}</span>` : ''}`;
 }
 function runLine() {
@@ -282,7 +318,7 @@ function pcText() {
   return `คอมส่งไฟล์ล่าสุด ${esc(ago(S.pcAt))}${days > 14 ? ' · <span class="twarn">ควรกดคัดลอกสำเนาใหม่</span>' : ''}`;
 }
 const FIELDS6 = [
-  ['ใบรับจดแจ้งเลขที่', c => `<b class="mono">${esc(c.number || '-')}</b>`],
+  ['ใบรับจดแจ้งเลขที่', c => c.number ? cpNo(c.number, true) : '-'],
   ['ออกให้ ณ วันที่', c => esc(c.issued_text || dL(c.issued))],
   ['ให้ใช้ได้จนถึงวันที่', c => `<b class="${ST[c._s].c === 'bad' ? 'tbad' : ST[c._s].c === 'warn' ? 'twarn' : ''}">${esc(c.expiry_text || dL(c.expiry))}</b>`],
   ['ชื่อการค้าและชื่อเครื่องสำอาง (อังกฤษ)', c => esc(c.name_en || '-')],
@@ -297,16 +333,27 @@ function card(c) {
     ${c.name_th ? `<div class="th">${esc(c.name_th)}</div>` : ''}
     <dl>${FIELDS6.map(([k, f]) => `<div><dt>${k}</dt><dd>${f(c)}</dd></div>`).join('')}</dl>
     ${can ? `<div class="note">ยกเลิกการนำเข้าเมื่อ ${esc(when(can.at))} โดย ${esc(can.by || '-')}</div>` : ''}
-    ${c.renewed_by ? `<div class="note">มีใบใหม่แล้ว: <b class="mono">${esc(c.renewed_by)}</b></div>` : ''}
     ${probs.length ? `<div class="note warn">${probs.map(esc).join('<br>')}</div>` : ''}
     <div class="files">${c.files.map(f => `<button class="flink" data-open="${esc(f.path)}">${icon('file')}${esc(f.path.split('/').pop())}</button>`).join('')}</div>
   </article>`;
+}
+// certificate number: one click copies it (to paste into the FDA search)
+const cpNo = (n, big) => `<button type="button" class="cp mono${big ? ' big' : ''}" data-copy="${esc(n)}" title="คลิกเพื่อคัดลอกเลขนี้">${esc(n)}${icon('copy')}</button>`;
+async function copyText(t, el) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(t); ok = true; } catch {
+    const ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0;left:-9999px';
+    document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch {} ta.remove();
+  }
+  if (!ok) return toast('คัดลอกไม่สำเร็จ — เลือกข้อความแล้วกด Ctrl+C แทน');
+  if (el) { el.classList.remove('done'); void el.offsetWidth; el.classList.add('done'); setTimeout(() => el.classList.remove('done'), 1400); }
+  toast(`คัดลอก ${t} แล้ว`, { ms: 2200 });
 }
 const canEdit = () => S.sess?.role === 'admin';
 const COLS = [
   ['สถานะ', c => `${chip(c)}${needsReview(c) ? `<span class="pb" title="${esc((c.problems || []).join(' / ') || 'ไม่มีวันหมดอายุในไฟล์')}">⚠</span>` : ''}`, 'st'],
   ['แบรนด์', c => esc(c._b), 'br'],
-  ['ใบรับจดแจ้งเลขที่', c => `<span class="mono">${esc(c.number || '-')}</span>`, 'no'],
+  ['ใบรับจดแจ้งเลขที่', c => c.number ? cpNo(c.number) : '<span class="mute">-</span>', 'no'],
   ['ออกให้ ณ วันที่', c => esc(c.issued_text || dL(c.issued)), 'dt'],
   ['ให้ใช้ได้จนถึงวันที่', c => `<b class="${ST[c._s].c === 'bad' ? 'tbad' : ST[c._s].c === 'warn' ? 'twarn' : ''}">${esc(c.expiry_text || dL(c.expiry))}</b>`, 'dt'],
   ['ชื่อการค้าและชื่อเครื่องสำอาง (อังกฤษ)', c => esc(c.name_en || c.name_th || '-'), 'nm'],
@@ -341,6 +388,7 @@ function bulkBar() {
     ${inCancel
       ? `<button class="btn sm pri" id="bulkrestore" ${n ? '' : 'disabled'}>${icon('repeat')}นำกลับมาตรวจ${n ? ` (${n})` : ''}</button>`
       : `<button class="btn sm danger" id="bulkcancel" ${n ? '' : 'disabled'}>${icon('ban')}ยกเลิกการนำเข้า${n ? ` (${n})` : ''}</button>`}
+    <button class="btn sm ghost" id="bulkremove" ${n ? '' : 'disabled'} title="ลบออกจากระบบ (ไม่ได้ลบไฟล์)">${icon('trash')}ลบ${n ? ` (${n})` : ''}</button>
   </div>`;
 }
 function refreshSel() {
@@ -355,12 +403,12 @@ function refreshSel() {
 function details(c) {
   const on = !!S.cancel.items[ckey(c)];
   openModal(`${card(c)}
-    <div class="mrow sticky">${canEdit() ? (on ? `<button class="btn pri" data-act="tog">${icon('repeat')}นำกลับมาตรวจ</button>` : `<button class="btn danger" data-act="tog">${icon('ban')}ยกเลิกการนำเข้า</button>`) : ''}<button class="btn" data-close>ปิด</button></div>`,
-    { acts: { tog() { closeModal(); setTimeout(() => askCancel([c], !on), motion() ? 270 : 0); } } }, 'wide');
+    <div class="mrow sticky">${canEdit() ? `<button class="btn ghost" data-act="rm" style="margin-right:auto">${icon('trash')}ลบออกจากระบบ</button>` : ''}${canEdit() ? (on ? `<button class="btn pri" data-act="tog">${icon('repeat')}นำกลับมาตรวจ</button>` : `<button class="btn danger" data-act="tog">${icon('ban')}ยกเลิกการนำเข้า</button>`) : ''}<button class="btn" data-close>ปิด</button></div>`,
+    { acts: { tog() { closeModal(); setTimeout(() => askCancel([c], !on), motion() ? 270 : 0); }, rm() { closeModal(); setTimeout(() => askRemove([c]), motion() ? 270 : 0); } } }, 'wide');
 }
 
 // ---------- shell ----------
-const navItems = () => ['home', 'all', 'expired', 'soon', 'ok', 'renewed', 'review', 'cancelled', 'other', ...(canEdit() ? ['settings'] : [])];
+const navItems = () => ['home', 'all', 'expired', 'soon', 'ok', 'review', 'cancelled', 'other', ...(canEdit() ? ['settings'] : [])];
 const BNAV = [['home', 'ภาพรวม'], ['expired', 'หมดอายุ'], ['soon', 'ใกล้หมด'], ['all', 'ทั้งหมด']];
 function verBox(id) {
   return `<div class="verbox"><div><b>v${VERSION}</b><small>อัปเดต ${BUILT ? esc(when(BUILT)) : '-'}</small></div><button class="btn sm ghost" id="${id}" title="ตรวจสอบว่ามีเวอร์ชันใหม่หรือไม่">${icon('up')}<span>ตรวจสอบอัปเดต</span></button></div>`;
@@ -523,7 +571,7 @@ function viewHome() {
     const cs = D().certs.filter(c => c._co === k), m = counts(cs), tot = m.all || 1;
     const seg = (s, cls) => m[s] ? `<i class="${cls}" style="width:${(m[s] / tot * 100).toFixed(2)}%"></i>` : '';
     return `<button class="corow ${S.co === k ? 'on' : ''}" data-co="${k}"><div class="cot"><span class="cdot c-${k}"></span><b>${esc(t)}</b><span class="mute">${m.all} ใบ</span></div>
-      <div class="stack">${seg('expired', 'bad')}${seg('soon', 'warn')}${seg('ok', 'good')}${seg('renewed', 'mute')}${seg('unknown', 'mute')}</div>
+      <div class="stack">${seg('expired', 'bad')}${seg('soon', 'warn')}${seg('ok', 'good')}${seg('unknown', 'mute')}</div>
       <div class="col3"><span class="tbad">หมด ${m.expired}</span><span class="twarn">ใกล้หมด ${m.soon}</span><span class="tgood">ใช้ได้ ${m.ok}</span></div></button>`;
   }).join('');
   // brands with the most expired certificates
@@ -572,7 +620,7 @@ function drawTable() { // search / brand / sort: only the table changes
 function viewOther() {
   const other = D().other_files || [];
   return `${head('ไฟล์อื่น', 'ไฟล์ในโฟลเดอร์ที่ระบบไม่นับเป็นใบรับจดแจ้ง (เช่น เอกสารอื่น ป้าย รูปภาพ) ถ้ามีใบรับจดแจ้งหลุดมาอยู่ในนี้ แปลว่าอ่านไฟล์ไม่ได้ แจ้งแก้ไขได้')}
-  <div class="card rv">${other.length ? `<ul class="flist">${other.map(f => `<li><button class="flink" data-open="${esc(f.path)}">${icon('file')}<span>${esc(f.path)}</span></button></li>`).join('')}</ul>` : `<div class="empty sm">${icon('check')}<p>ไม่มีไฟล์อื่น</p></div>`}</div>`;
+  <div class="card rv">${other.length ? `<ul class="flist">${other.map(f => `<li class="frow"><button class="flink" data-open="${esc(f.path)}">${icon('file')}<span>${esc(f.path)}</span></button>${canEdit() ? `<button class="ib rm" data-rmfile="${esc(f.path)}" title="ลบออกจากระบบ (ไม่ได้ลบไฟล์)" aria-label="ลบออกจากระบบ">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>` : `<div class="empty sm">${icon('check')}<p>ไม่มีไฟล์อื่น</p></div>`}</div>`;
 }
 function viewSettings() {
   const cfg = { warn_days: 90, ...(S.cfg || {}) };
@@ -586,6 +634,7 @@ function viewSettings() {
       </form></div>
     <div class="card rv"><h3>เวอร์ชันโปรแกรม</h3>${verBox('chkup3')}<p class="mute small">หน้าเว็บตรวจหาเวอร์ชันใหม่ให้เองเป็นระยะ ถ้ามีจะขึ้นหน้าต่างให้กดอัปเดต</p></div>
   </section>
+  <section class="card rv"><h3>รายการที่ลบออกจากระบบ</h3>${removedList()}</section>
   <section class="card rv"><h3>ผู้ใช้</h3>
     <ul class="users" id="users"><li class="mute">กำลังโหลด…</li></ul>
     <form id="userf" class="form four">
@@ -597,6 +646,11 @@ function viewSettings() {
     </form>
   </section>`;
 }
+function removedList() {
+  const it = Object.entries(S.removed.items || {}).sort((a, b) => (b[1].at || '').localeCompare(a[1].at || ''));
+  if (!it.length) return `<p class="mute small">ยังไม่มี — กดปุ่ม “ลบ” ในรายการหรือในหน้ารายละเอียดเพื่อเอาเอกสารที่ไม่ต้องการออกจากระบบ (ไม่ได้ลบไฟล์จริง)</p>`;
+  return `<ul class="users">${it.map(([k, v]) => `<li>${icon('trash')}<div class="rmi"><b>${esc(v.name || k)}</b><small class="mute">${v.number ? `<span class="mono">${esc(v.number)}</span> · ` : ''}ลบเมื่อ ${esc(when(v.at))} โดย ${esc(v.by || '-')}</small></div><button class="btn sm" data-restore="${esc(k)}">${icon('repeat')}นำกลับ</button></li>`).join('')}</ul>`;
+}
 let AUTH = null;
 async function bindSettings() {
   AUTH = await loadAuth();
@@ -606,6 +660,7 @@ async function bindSettings() {
 
 // ---------- events (one listener for the whole app) ----------
 root.addEventListener('click', e => {
+  const cp = e.target.closest('[data-copy]'); if (cp) return copyText(cp.dataset.copy, cp);
   const op = e.target.closest('[data-open]'); if (op) return openFile(op.dataset.open);
   if (e.target.matches('input[type=checkbox]')) return;
   const cell = e.target.closest('td.ck'); if (cell) { $('input', cell)?.click(); return; }
@@ -613,11 +668,14 @@ root.addEventListener('click', e => {
   const co = e.target.closest('[data-co]'); if (co) return setCo(co.dataset.co);
   const br = e.target.closest('[data-brand]'); if (br) { S.brand = br.dataset.brand; return go('expired'); }
   const li = e.target.closest('.ulist li[data-key]'); if (li) { const c = D().certs.find(x => ckey(x) === li.dataset.key); if (c) details(c); return; }
+  const rmf = e.target.closest('[data-rmfile]'); if (rmf) return askRemove([{ path: rmf.dataset.rmfile }]);
+  const rst = e.target.closest('[data-restore]'); if (rst) { const k = rst.dataset.restore; return setRemoved([{ ...S.removed.items[k], _key: k }], false).catch(fail); }
   const del = e.target.closest('[data-deluser]'); if (del) return delUser(del.dataset.deluser);
   const tr = e.target.closest('#view tbody tr[data-i]'); if (tr) { const c = S.list?.[+tr.dataset.i]; if (c) details(c); return; }
   const id = e.target.closest('button')?.id;
   const picked = () => D().certs.filter(c => S.sel.has(ckey(c)));
   if (id === 'bulkcancel') askCancel(picked(), true);
+  else if (id === 'bulkremove') askRemove(picked());
   else if (id === 'bulkrestore') askCancel(picked(), false);
   else if (id === 'selclear') { S.sel.clear(); refreshSel(); }
   else if (id === 'moreRows') { S.limit = (S.limit || PAGE) + PAGE; drawTable(); }
@@ -660,7 +718,15 @@ async function delUser(u) {
 }
 function toggleMode() {
   const next = document.documentElement.dataset.mode === 'dark' ? 'light' : 'dark';
-  if (motion()) { document.documentElement.classList.add('theming'); setTimeout(() => document.documentElement.classList.remove('theming'), 1000); }
+  if (!motion()) return applyMode(next);
+  if (document.startViewTransition) {
+    // the browser snapshots the old and new screens and cross-fades them on the GPU: no per-element repaint, no stutter
+    document.documentElement.classList.add('vt-mode');
+    const t = document.startViewTransition(() => applyMode(next));
+    t.finished.finally(() => document.documentElement.classList.remove('vt-mode'));
+    return;
+  }
+  document.documentElement.classList.add('theming'); setTimeout(() => document.documentElement.classList.remove('theming'), 1000);
   applyMode(next);
 }
 function meMenu() {
@@ -786,7 +852,7 @@ async function start() {
   if (!S.demo) S.gh = new GH(S.sess.token);
   if (S.view === 'settings' && !canEdit()) S.view = 'home';
   const cached = ls.get('fx.cache');
-  if (cached && !S.demo) { S.data = cached.data; S.cfg = cached.cfg; S.cancel = cached.cancel || { items: {} }; }
+  if (cached && !S.demo) { S.data = cached.data; S.cfg = cached.cfg; S.cancel = cached.cancel || { items: {} }; S.removed = cached.removed || { items: {} }; }
   enrich(); shell(); updateShell(false);
   $('#view').innerHTML = cached || S.demo ? '' : '<div class="loading"><span class="dot spin"></span>กำลังโหลด…</div>';
   if (cached && !S.demo) drawView(true);
