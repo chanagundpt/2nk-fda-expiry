@@ -1,7 +1,7 @@
 // Screens: first-time setup, login, the certificate list with alerts, settings.
-import { VERSION, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.0.1';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.0.1';
-import { GH } from './github.js?v=1.0.1';
+import { VERSION, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.0.2';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.0.2';
+import { GH } from './github.js?v=1.0.2';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml';
@@ -26,6 +26,7 @@ function openModal(html, handlers = {}, cls = '') {
 }
 function closeModal() { const m = M; M = null; layer.innerHTML = ''; m?.onClose?.(); }
 layer.addEventListener('click', e => {
+  const op = e.target.closest('[data-open]'); if (op) return openFile(op.dataset.open);
   if (e.target.matches('[data-ov]') || e.target.closest('[data-close]')) return closeModal();
   const b = e.target.closest('[data-act]'); if (b && M?.acts?.[b.dataset.act]) M.acts[b.dataset.act](b, e);
 });
@@ -58,7 +59,6 @@ function statusOf(c) {
   return left <= warnDays() ? 'soon' : 'ok';
 }
 const needsReview = c => !!(c.problems && c.problems.length) || !c.expiry;
-const driveUrl = f => f?.link || ''; // opens the file in Dropbox (needs a Dropbox login with access to the folder)
 function enrich() {
   for (const c of D().certs) { c._s = statusOf(c); c._left = c.expiry ? dayDiff(c.expiry, now()) : null; }
 }
@@ -90,6 +90,9 @@ async function loadRun() {
   try {
     const r = await S.gh.req('GET', `/repos/${S.sess.owner}/${S.sess.repo}/actions/workflows/${WF}/runs?per_page=1`);
     S.run = r.ok ? (await r.json()).workflow_runs?.[0] || null : null;
+    const c = await S.gh.req('GET', `/repos/${S.sess.owner}/${S.sess.repo}/commits?path=files&per_page=1`);
+    const last = c.ok ? (await c.json())[0] : null;
+    S.pcAt = last ? last.commit.committer.date : null;
   } catch { S.run = null; }
 }
 let pollT;
@@ -111,6 +114,12 @@ async function runNow() {
 }
 
 // ---------- rendering ----------
+function pcLine() {
+  if (S.demo) return '';
+  if (!S.pcAt) return '<div class="pcl twarn">ยังไม่มีไฟล์จากคอม — ติดตั้งสคริปต์บนคอมออฟฟิศก่อน (README)</div>';
+  const days = (Date.now() - new Date(S.pcAt)) / 864e5;
+  return `<div class="pcl ${days > 14 ? 'twarn' : 'mute'}">คอมส่งไฟล์ใหม่ล่าสุด ${esc(ago(S.pcAt))}${days > 14 ? ' — ถ้ามีใบใหม่ใน Dropbox แต่ยังไม่ขึ้น ตรวจว่าคอมเปิดอยู่และ Dropbox sync ปกติ' : ''}</div>`;
+}
 function runLine() {
   const r = S.run;
   if (!r) return '<span class="mute">ยังไม่มีข้อมูลการตรวจ</span>';
@@ -124,7 +133,7 @@ function chip(c) {
   if (c._left != null && c._s !== 'renewed') left = c._left < 0 ? `เกินมา ${-c._left} วัน` : c._left === 0 ? 'หมดอายุวันนี้' : `เหลือ ${c._left} วัน`;
   return `<span class="chip ${s.c}">${s.t}</span>${left ? `<span class="left ${s.c}">${left}</span>` : ''}`;
 }
-const fileLinks = c => c.files.map(f => driveUrl(f) ? `<a class="flink" href="${driveUrl(f)}" target="_blank" rel="noopener">${icon('file')}${esc(f.path.split('/').pop())}</a>` : `<span class="flink">${icon('file')}${esc(f.path.split('/').pop())}</span>`).join('');
+const fileLinks = c => c.files.map(f => `<button class="flink" data-open="${esc(f.path)}">${icon('file')}${esc(f.path.split('/').pop())}</button>`).join('');
 const FIELDS6 = [
   ['ใบรับจดแจ้งเลขที่', c => `<b class="mono">${esc(c.number || '-')}</b>`],
   ['ออกให้ ณ วันที่', c => esc(c.issued_text || dL(c.issued))],
@@ -164,7 +173,7 @@ function render() {
   const scrollY = window.scrollY, focus = document.activeElement?.id, selS = document.activeElement?.selectionStart;
   root.innerHTML = `<div class="app">
   <header class="top">
-    <div class="brandmark"><img src="icons/icon.svg" alt=""><div><h1>ใบรับจดแจ้ง อย.</h1><div class="run">${runLine()}</div></div></div>
+    <div class="brandmark"><img src="icons/icon.svg" alt=""><div><h1>ใบรับจดแจ้ง อย.</h1><div class="run">${runLine()}</div>${pcLine()}</div></div>
     <div class="acts">
       <button class="btn pri" id="run" ${S.run && S.run.status !== 'completed' ? 'disabled' : ''}>${icon('sync')}<span>ตรวจตอนนี้</span></button>
       <button class="btn icon" id="mode" title="สลับโหมดสว่าง/มืด">${icon('moon')}</button>
@@ -173,7 +182,7 @@ function render() {
     </div>
   </header>
   ${S.demo ? '<div class="demo">โหมดตัวอย่าง — ข้อมูลจากไฟล์ตัวอย่าง 5 ใบ' + (S.demo.today ? `, สมมติวันนี้ = ${dL(S.demo.today)}` : '') + '</div>' : ''}
-  ${!S.data ? `<div class="empty"><h2>ยังไม่มีผลตรวจ</h2><p>กด “ตรวจตอนนี้” เพื่อให้ระบบอ่านไฟล์จาก Dropbox ครั้งแรก</p></div>` : `
+  ${!S.data ? `<div class="empty"><h2>ยังไม่มีผลตรวจ</h2><p>ติดตั้งสคริปต์บนคอมออฟฟิศ (ดู README ของ repo ข้อมูล) ระบบจะอ่านเองเมื่อคอมส่งไฟล์ขึ้นมา</p></div>` : `
   ${alertBox(n)}
   <section class="kpis">
     <div class="kpi"><span>ใบรับจดแจ้งทั้งหมด</span><b>${n.all}</b></div>
@@ -192,7 +201,7 @@ function render() {
   </section>
   <div class="count mute">แสดง ${list.length} จาก ${n.all} ใบ</div>
   <section class="grid">${list.map(card).join('') || '<div class="empty sm">ไม่มีรายการที่ตรงเงื่อนไข</div>'}</section>
-  ${other.length ? `<details class="other"><summary>ไฟล์อื่นในโฟลเดอร์ที่ไม่ใช่ใบรับจดแจ้ง (${other.length})</summary><ul>${other.map(f => `<li>${driveUrl(f) ? `<a href="${driveUrl(f)}" target="_blank" rel="noopener">${esc(f.path)}</a>` : esc(f.path)}${f.problems?.length ? ` <span class="mute">— ${esc(f.problems.join(', '))}</span>` : ''}</li>`).join('')}</ul><p class="mute">ถ้ามีใบรับจดแจ้งหลุดมาอยู่ในนี้ แปลว่าอ่านไฟล์ไม่ได้ ให้แจ้งแก้ไขได้</p></details>` : ''}`}
+  ${other.length ? `<details class="other"><summary>ไฟล์อื่นในโฟลเดอร์ที่ไม่ใช่ใบรับจดแจ้ง (${other.length})</summary><ul>${other.map(f => `<li><button class="flink" data-open="${esc(f.path)}">${icon('file')}${esc(f.path)}</button>${f.problems?.length ? ` <span class="mute">— ${esc(f.problems.join(', '))}</span>` : ''}</li>`).join('')}</ul><p class="mute">ถ้ามีใบรับจดแจ้งหลุดมาอยู่ในนี้ แปลว่าอ่านไฟล์ไม่ได้ ให้แจ้งแก้ไขได้</p></details>` : ''}`}
   <footer class="mute">v${VERSION} · ${esc(S.sess.name)}${S.sess.role === 'admin' ? ' (ผู้ดูแล)' : ''}</footer>
 </div>`;
   window.scrollTo(0, scrollY);
@@ -210,7 +219,24 @@ function glide(animate) {
   lastGlide = to;
 }
 
+// File viewer: the copy in the private repo (files/<path>), fetched with the user's token
+async function openFile(path) {
+  const name = path.split('/').pop(), isPdf = /\.pdf$/i.test(name);
+  openModal(`<h2 style="word-break:break-all">${esc(name)}</h2><div class="viewer"><div class="loading"><span class="dot spin"></span>กำลังเปิดไฟล์…</div></div><div class="mrow"><button class="btn" data-close>ปิด</button></div>`, {}, 'wide');
+  try {
+    if (S.demo) throw new Error('โหมดตัวอย่าง: ไม่มีไฟล์จริง');
+    const bytes = await S.gh.getBytes(S.sess.owner, S.sess.repo, 'files/' + path);
+    if (!bytes) throw new Error('ไม่พบไฟล์ (อาจถูกเอาออกจากโฟลเดอร์สำเนาแล้ว)');
+    const type = isPdf ? 'application/pdf' : /\.png$/i.test(name) ? 'image/png' : 'image/jpeg';
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
+    const v = $('.viewer', layer); if (!v) return;
+    v.innerHTML = isPdf ? `<iframe src="${url}" title="${esc(name)}"></iframe>` : `<img src="${url}" alt="${esc(name)}">`;
+    $('.mrow', layer).insertAdjacentHTML('afterbegin', `<a class="btn" href="${url}" download="${esc(name)}">${icon('dl')}ดาวน์โหลด</a><a class="btn" href="${url}" target="_blank" rel="noopener">เปิดแท็บใหม่</a>`);
+  } catch (err) { const v = $('.viewer', layer); if (v) v.innerHTML = `<div class="empty sm">${esc(err.message)}</div>`; }
+}
+
 root.addEventListener('click', e => {
+  const op = e.target.closest('[data-open]'); if (op) return openFile(op.dataset.open);
   const f = e.target.closest('[data-f]');
   if (f) { S.f = f.dataset.f; ls.set('fx.f', S.f); render(); glide(true); if (f.classList.contains('al')) $('.grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   const id = e.target.closest('button')?.id;
@@ -248,12 +274,12 @@ function alertPopup() {
 
 // ---------- settings (admin) ----------
 async function settings() {
-  const cfg = { warn_days: 90, dropbox_path: '', ...(S.cfg || {}) };
+  const cfg = { warn_days: 90, ...(S.cfg || {}) };
   const auth = await loadAuth();
   const draw = () => `<h2>ตั้งค่า</h2>
   <form id="cfgf" class="form">
     <label>เตือนล่วงหน้ากี่วันก่อนหมดอายุ<input name="warn_days" type="number" min="1" max="730" value="${esc(cfg.warn_days)}" required></label>
-    <label>โฟลเดอร์ใน Dropbox ที่เก็บใบรับจดแจ้ง<input name="dropbox_path" value="${esc(cfg.dropbox_path)}" placeholder="/2nk archives/งานทีม/E-Submission/ใบรับจดแจ้ง" required><small>ระบบอ่านอย่างเดียวจากโฟลเดอร์นี้ (รวมโฟลเดอร์ย่อย) ทุก 3 ชั่วโมง · ชื่อโฟลเดอร์ย่อยชั้นแรก = ชื่อแบรนด์</small></label>
+    <p class="mute" style="margin:0;font-size:13.5px">ไฟล์มาจากคอมออฟฟิศ: สคริปต์คัดลอกจากโฟลเดอร์ Dropbox ในเครื่อง (อ่านอย่างเดียว) ไป D:\\สำเนาใบรับจดแจ้ง แล้วส่งสำเนาขึ้นระบบวันละครั้ง · เปลี่ยนโฟลเดอร์ได้ด้วยการรัน install.bat ใหม่</p>
     <div class="mrow"><button class="btn pri" type="submit">บันทึกการตั้งค่า</button></div>
   </form>
   <h3>ผู้ใช้</h3>
@@ -277,7 +303,7 @@ async function settings() {
   }, 'wide');
   $('#cfgf', layer).addEventListener('submit', async e => {
     e.preventDefault(); const fd = new FormData(e.target);
-    const next = { ...cfg, warn_days: +fd.get('warn_days'), dropbox_path: '/' + String(fd.get('dropbox_path')).trim().replace(/\\/g, '/').replace(/^.*?\/Dropbox(?=\/)/i, '').replace(/^\/+|\/+$/g, '') };
+    const next = { ...cfg, warn_days: +fd.get('warn_days') };
     try {
       if (S.demo) { S.cfg = next; } else {
         const cur = await S.gh.getText(S.sess.owner, S.sess.repo, 'config.json');
