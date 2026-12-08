@@ -1,7 +1,7 @@
 // Screens: first-time setup, login, the certificate list with alerts, settings.
-import { VERSION, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.0.2';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.0.2';
-import { GH } from './github.js?v=1.0.2';
+import { VERSION, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.0.3';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.0.3';
+import { GH } from './github.js?v=1.0.3';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml';
@@ -32,6 +32,7 @@ layer.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && M) closeModal(); });
 const icon = n => ({
+  copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   sync: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.9-3.9M4 4v4h4M4 13a8 8 0 0 0 14.9 3.9M20 20v-4h-4"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   out: '<svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>',
@@ -118,7 +119,7 @@ function pcLine() {
   if (S.demo) return '';
   if (!S.pcAt) return '<div class="pcl twarn">ยังไม่มีไฟล์จากคอม — ติดตั้งสคริปต์บนคอมออฟฟิศก่อน (README)</div>';
   const days = (Date.now() - new Date(S.pcAt)) / 864e5;
-  return `<div class="pcl ${days > 14 ? 'twarn' : 'mute'}">คอมส่งไฟล์ใหม่ล่าสุด ${esc(ago(S.pcAt))}${days > 14 ? ' — ถ้ามีใบใหม่ใน Dropbox แต่ยังไม่ขึ้น ตรวจว่าคอมเปิดอยู่และ Dropbox sync ปกติ' : ''}</div>`;
+  return `<div class="pcl ${days > 14 ? 'twarn' : 'mute'}">คอมส่งไฟล์ใหม่ล่าสุด ${esc(ago(S.pcAt))}${days > 14 ? ' — มีใบใหม่ใน Dropbox ให้กด “คัดลอกสำเนาจากคอม” บนคอมออฟฟิศ' : ''}</div>`;
 }
 function runLine() {
   const r = S.run;
@@ -175,7 +176,8 @@ function render() {
   <header class="top">
     <div class="brandmark"><img src="icons/icon.svg" alt=""><div><h1>ใบรับจดแจ้ง อย.</h1><div class="run">${runLine()}</div>${pcLine()}</div></div>
     <div class="acts">
-      <button class="btn pri" id="run" ${S.run && S.run.status !== 'completed' ? 'disabled' : ''}>${icon('sync')}<span>ตรวจตอนนี้</span></button>
+      <button class="btn pri" id="pccopy" ${S.pcWait ? 'disabled' : ''} title="ใช้ได้บนคอมออฟฟิศที่ติดตั้งสคริปต์">${icon('copy')}<span>${S.pcWait ? 'รอคอมส่งไฟล์…' : 'คัดลอกสำเนาจากคอม'}</span></button>
+      <button class="btn icon" id="run" ${S.run && S.run.status !== 'completed' ? 'disabled' : ''} title="อ่านไฟล์ที่ส่งมาแล้วซ้ำ (ตรวจตอนนี้)">${icon('sync')}</button>
       <button class="btn icon" id="mode" title="สลับโหมดสว่าง/มืด">${icon('moon')}</button>
       ${admin ? `<button class="btn icon" id="settings" title="ตั้งค่า">${icon('gear')}</button>` : ''}
       <button class="btn icon" id="logout" title="ออกจากระบบ (${esc(S.sess.name)})">${icon('out')}</button>
@@ -240,7 +242,8 @@ root.addEventListener('click', e => {
   const f = e.target.closest('[data-f]');
   if (f) { S.f = f.dataset.f; ls.set('fx.f', S.f); render(); glide(true); if (f.classList.contains('al')) $('.grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   const id = e.target.closest('button')?.id;
-  if (id === 'run') runNow().catch(fail);
+  if (id === 'pccopy') pcCopy();
+  else if (id === 'run') runNow().catch(fail);
   else if (id === 'mode') applyMode(document.documentElement.dataset.mode === 'light' ? 'dark' : 'light');
   else if (id === 'logout') { logout(); location.reload(); }
   else if (id === 'settings') settings();
@@ -279,7 +282,7 @@ async function settings() {
   const draw = () => `<h2>ตั้งค่า</h2>
   <form id="cfgf" class="form">
     <label>เตือนล่วงหน้ากี่วันก่อนหมดอายุ<input name="warn_days" type="number" min="1" max="730" value="${esc(cfg.warn_days)}" required></label>
-    <p class="mute" style="margin:0;font-size:13.5px">ไฟล์มาจากคอมออฟฟิศ: สคริปต์คัดลอกจากโฟลเดอร์ Dropbox ในเครื่อง (อ่านอย่างเดียว) ไป D:\\สำเนาใบรับจดแจ้ง แล้วส่งสำเนาขึ้นระบบวันละครั้ง · เปลี่ยนโฟลเดอร์ได้ด้วยการรัน install.bat ใหม่</p>
+    <p class="mute" style="margin:0;font-size:13.5px">ไฟล์มาจากคอมออฟฟิศ: กดปุ่ม “คัดลอกสำเนาจากคอม” บนคอมออฟฟิศ → คัดลอกจากโฟลเดอร์ Dropbox ในเครื่อง (อ่านอย่างเดียว) ไป D:\\สำเนาใบรับจดแจ้ง แล้วส่งสำเนาขึ้นระบบ (ไม่กด = ไม่คัดลอก) · เปลี่ยนโฟลเดอร์ได้ด้วยการรัน install.bat ใหม่</p>
     <div class="mrow"><button class="btn pri" type="submit">บันทึกการตั้งค่า</button></div>
   </form>
   <h3>ผู้ใช้</h3>
@@ -376,6 +379,28 @@ async function start() {
   catch (e) { if (/โทเคน/.test(e.message)) { logout(); return showLogin(e.message); } fail(e); }
   render(); alertPopup();
   if (S.run && S.run.status !== 'completed') runNowPoll();
+}
+// "คัดลอกสำเนาจากคอม": opens the twonk-fda-sync: command that install.bat registered on the office PC.
+// The page cannot run anything itself; the browser asks once whether to open it. Then wait for the PC's upload
+// and for the check that follows it, and reload.
+function pcCopy() {
+  if (S.demo) return toast('โหมดตัวอย่าง: ไม่ได้สั่งคอมจริง');
+  if (!/Windows/i.test(navigator.userAgent)) {
+    return openModal(`<h2>ใช้ได้บนคอมออฟฟิศ</h2><p>ปุ่มนี้สั่งคอมออฟฟิศ (ที่ติดตั้งสคริปต์ไว้) ให้คัดลอกสำเนาจากโฟลเดอร์ Dropbox ในเครื่องแล้วส่งขึ้นระบบ — กดจากมือถือไม่ได้</p><p class="mute">เปิดหน้าเว็บนี้บนคอมออฟฟิศแล้วกดปุ่มเดียวกัน</p><div class="mrow"><button class="btn pri" data-close>ตกลง</button></div>`);
+  }
+  const a = document.createElement('a'); a.href = 'twonk-fda-sync:run'; document.body.appendChild(a); a.click(); a.remove();
+  toast('ถ้าเบราว์เซอร์ถาม ให้กด “เปิด” (ติ๊ก “อนุญาตเสมอ” ได้) · มีหน้าต่างคัดลอกขึ้นมาสักครู่', 7000);
+  const t0 = Date.now(), before = S.pcAt;
+  S.pcWait = true; render();
+  clearInterval(pollT);
+  pollT = setInterval(async () => {
+    await loadRun();
+    const got = S.pcAt && S.pcAt !== before;
+    const checked = got && S.run && S.run.status === 'completed' && new Date(S.run.created_at) >= new Date(S.pcAt);
+    if (checked) { clearInterval(pollT); S.pcWait = false; await loadData().catch(fail); toast('ได้ไฟล์ใหม่จากคอมและตรวจเสร็จแล้ว'); }
+    else if (Date.now() - t0 > 4 * 6e4) { clearInterval(pollT); S.pcWait = false; toast(got ? 'คอมส่งไฟล์แล้ว ระบบยังตรวจอยู่ หน้านี้จะอัปเดตเมื่อเสร็จ' : 'ยังไม่มีไฟล์ใหม่จากคอม — ไม่มีไฟล์เปลี่ยนใน Dropbox หรือยังไม่ได้กด “เปิด” ในเบราว์เซอร์', 8000); if (got) runNowPoll(); }
+    render();
+  }, 10000);
 }
 function runNowPoll() { clearInterval(pollT); pollT = setInterval(async () => { await loadRun(); if (S.run?.status === 'completed') { clearInterval(pollT); await loadData().catch(fail); } render(); }, 20000); }
 

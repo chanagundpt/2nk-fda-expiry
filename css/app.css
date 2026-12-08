@@ -123,7 +123,7 @@ footer{text-align:center;font-size:13px;margin-top:24px}
 @media (max-width:720px){
   .app{padding-left:12px;padding-right:12px}
   .btn,input,select,.search{height:44px}.btn.icon{width:44px}.search input{height:42px}
-  .top{flex-wrap:wrap}.acts{width:100%}.acts #run{flex:1}
+  .top{flex-wrap:wrap}.acts{width:100%}.acts #pccopy{flex:1}
   .brandmark h1{font-size:19px}
   .kpis{grid-template-columns:repeat(2,1fr)}
   .grid{grid-template-columns:1fr}
