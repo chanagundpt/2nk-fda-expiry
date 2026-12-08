@@ -1,7 +1,7 @@
 // Screens: first-time setup, login, the certificate list with alerts, settings.
-import { VERSION, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.0.3';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.0.3';
-import { GH } from './github.js?v=1.0.3';
+import { VERSION, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.0.4';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.0.4';
+import { GH } from './github.js?v=1.0.4';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml';
@@ -119,7 +119,8 @@ function pcLine() {
   if (S.demo) return '';
   if (!S.pcAt) return '<div class="pcl twarn">ยังไม่มีไฟล์จากคอม — ติดตั้งสคริปต์บนคอมออฟฟิศก่อน (README)</div>';
   const days = (Date.now() - new Date(S.pcAt)) / 864e5;
-  return `<div class="pcl ${days > 14 ? 'twarn' : 'mute'}">คอมส่งไฟล์ใหม่ล่าสุด ${esc(ago(S.pcAt))}${days > 14 ? ' — มีใบใหม่ใน Dropbox ให้กด “คัดลอกสำเนาจากคอม” บนคอมออฟฟิศ' : ''}</div>`;
+  const pend = D().pending ? `<div class="pcl twarn">ระบบยังอ่านไฟล์ไม่ครบ เหลืออีก ${D().pending} ไฟล์ — กำลังอ่านต่ออัตโนมัติ (ยังไม่แจ้งเตือนจนกว่าจะอ่านครบ)</div>` : '';
+  return pend + `<div class="pcl ${days > 14 ? 'twarn' : 'mute'}">คอมส่งไฟล์ใหม่ล่าสุด ${esc(ago(S.pcAt))}${days > 14 ? ' — มีใบใหม่ใน Dropbox ให้กด “คัดลอกสำเนาจากคอม” บนคอมออฟฟิศ' : ''}</div>`;
 }
 function runLine() {
   const r = S.run;
