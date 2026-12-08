@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.3';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.3';
-import { GH, Conflict } from './github.js?v=1.2.3';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.4';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.4';
+import { GH, Conflict } from './github.js?v=1.2.4';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -31,7 +31,7 @@ const VIEWS = {
 const LISTS = new Set(['all', 'expired', 'soon', 'ok', 'review', 'cancelled']);
 const S = {
   sess: null, gh: null, data: null, cfg: null, run: null, demo: null, pcAt: null, pcWait: false,
-  view: ls.get('fx.view', 'home'), co: ls.get('fx.co', ''), q: '', brand: '', sort: 'expiry',
+  view: ls.get('fx.view', 'home'), co: ls.get('fx.co', ''), q: '', brand: '', sort: 'expiry', page: 0,
   cancel: { items: {} }, removed: { items: {} }, sel: new Set(), list: [],
 };
 if (!VIEWS[S.view]) S.view = 'home';   // a page that was removed (e.g. the old "ต่ออายุแล้ว")
@@ -63,6 +63,7 @@ const P = {
   out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   pc: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   chev: '<path d="m9 6 6 6-6 6"/>',
+  left: '<path d="m15 6-6 6 6 6"/>', right: '<path d="m9 6 6 6-6 6"/>',
   building: '<path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M8 7h4M8 11h4M8 15h4M3 21h18"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${P[n] || ''}</svg>`;
@@ -375,14 +376,29 @@ function row(c, i, pick) {
     <td class="fl">${c.files.map(f => `<button class="ib" data-open="${esc(f.path)}" title="${esc(f.path)}">${icon('file')}</button>`).join('')}</td>
   </tr>`;
 }
-const PAGE = 300;   // rows drawn at once; "แสดงเพิ่ม" draws the next lot (keeps phones smooth with 1,000+ rows)
-function table(list, pick = canEdit(), limit = list.length) {
+const PAGE = 50;   // rows per page (owner asked for 50); the pager under the table moves between pages
+function table(list, pick = canEdit(), page = null) {
   if (!list.length) return `<div class="empty">${icon('check')}<p>ไม่มีรายการที่ตรงเงื่อนไข</p></div>`;
   const keys = list.map(ckey), all = keys.every(k => S.sel.has(k));
   return `<div class="tw"><table class="tbl">
     <thead><tr>${pick ? `<th class="ck"><input type="checkbox" id="ckall" ${all ? 'checked' : ''} aria-label="เลือกทั้งหมด" title="เลือกทั้งหมด ${list.length} ใบ"></th>` : ''}${COLS.map(([h, , cl]) => `<th class="${cl}">${h}</th>`).join('')}<th class="fl">ไฟล์</th></tr></thead>
-    <tbody>${list.slice(0, limit).map((c, i) => row(c, i, pick)).join('')}</tbody></table>
-    ${limit < list.length ? `<div class="more"><button class="btn sm" id="moreRows">แสดงเพิ่ม (${Math.min(PAGE, list.length - limit)} จากที่เหลือ ${list.length - limit})</button></div>` : ''}</div>`;
+    <tbody>${(page == null ? list : list.slice(page * PAGE, page * PAGE + PAGE)).map((c, i) => row(c, (page || 0) * PAGE + i, pick)).join('')}</tbody></table></div>
+    ${page == null ? '' : pager(list.length, page)}`;
+}
+// pager: ‹ 1 … 4 5 [6] 7 8 … 19 › · "ใบที่ 251–300 จาก 903"
+function pager(total, page) {
+  const pages = Math.ceil(total / PAGE); if (pages <= 1) return '';
+  const nums = new Set([0, pages - 1, page - 2, page - 1, page, page + 1, page + 2].filter(n => n >= 0 && n < pages));
+  let last = -1, btns = '';
+  for (const n of [...nums].sort((a, b) => a - b)) {
+    if (n - last > 1) btns += '<span class="pgap">…</span>';
+    btns += `<button class="pg${n === page ? ' on' : ''}" data-page="${n}" ${n === page ? 'aria-current="page"' : ''}>${n + 1}</button>`;
+    last = n;
+  }
+  return `<nav class="pager" aria-label="หน้า">
+    <span class="pinfo">ใบที่ ${(page * PAGE + 1).toLocaleString('en-US')}–${Math.min(total, page * PAGE + PAGE).toLocaleString('en-US')} จาก ${total.toLocaleString('en-US')}</span>
+    <div class="pbtns"><button class="pg nav" data-page="${page - 1}" ${page ? '' : 'disabled'} aria-label="หน้าก่อน">${icon('left')}</button>${btns}<button class="pg nav" data-page="${page + 1}" ${page < pages - 1 ? '' : 'disabled'} aria-label="หน้าถัดไป">${icon('right')}</button></div>
+  </nav>`;
 }
 function bulkBar() {
   const n = S.sel.size;
@@ -493,12 +509,12 @@ let navTok = 0;
 function go(view) {
   if (!VIEWS[view] || (view === 'settings' && !canEdit())) view = 'home';
   if (view === S.view) { if ($('#view')?.childElementCount) return; }
-  S.view = view; ls.set('fx.view', view); S.sel.clear(); S.q = ''; S.limit = PAGE;
+  S.view = view; ls.set('fx.view', view); S.sel.clear(); S.q = ''; S.page = 0;
   updateShell(true); swap();
 }
 function setCo(co) {
   if (co === S.co) return;
-  S.co = co; ls.set('fx.co', co); S.brand = ''; S.sel.clear(); S.limit = PAGE;
+  S.co = co; ls.set('fx.co', co); S.brand = ''; S.sel.clear(); S.page = 0;
   updateShell(true); swap();
 }
 function swap() {
@@ -615,13 +631,14 @@ function viewList() {
   </div>
   <div class="count" id="cnt">${countText(list)}</div>
   <div class="rv">${bulkBar()}</div>
-  <div class="card rv tcard" id="tbl">${table(list, canEdit(), S.limit || PAGE)}</div>`;
+  <div class="card rv tcard" id="tbl">${table(list, canEdit(), clampPage(list))}</div>`;
 }
 const countText = list => `แสดง ${list.length.toLocaleString('en-US')} ใบ${S.brand ? ` · แบรนด์ ${esc(S.brand)}` : ''}${S.co ? ` · ${esc(CO_SHORT[S.co])}` : ''} · กดที่แถวเพื่อดูรายละเอียด`;
+const clampPage = list => (S.page = Math.max(0, Math.min(S.page || 0, Math.ceil(list.length / PAGE) - 1)));
 function drawTable() { // search / brand / sort: only the table changes
   const list = visible(); S.list = list;
   const t = $('#tbl'), c = $('#cnt'); if (!t) return;
-  t.innerHTML = table(list, canEdit(), S.limit || PAGE); if (c) c.innerHTML = countText(list); refreshSel();
+  t.innerHTML = table(list, canEdit(), clampPage(list)); if (c) c.innerHTML = countText(list); refreshSel();
 }
 function viewOther() {
   const other = D().other_files || [];
@@ -678,6 +695,14 @@ root.addEventListener('click', e => {
   const rst = e.target.closest('[data-restore]'); if (rst) { const k = rst.dataset.restore; return setRemoved([{ ...S.removed.items[k], _key: k }], false).catch(fail); }
   const del = e.target.closest('[data-deluser]'); if (del) return delUser(del.dataset.deluser);
   const tr = e.target.closest('#view tbody tr[data-i]'); if (tr) { const c = S.list?.[+tr.dataset.i]; if (c) details(c); return; }
+  const pg = e.target.closest('[data-page]');
+  if (pg && !pg.disabled) {   // new page: table back to its first row, and into view if it was scrolled away
+    S.page = +pg.dataset.page; drawTable();
+    const t = $('#tbl'); $('.tw', t)?.scrollTo({ top: 0 });
+    if (t && t.getBoundingClientRect().top < 0) t.scrollIntoView({ behavior: motion() ? 'smooth' : 'auto', block: 'start' });
+    if (motion()) $('#tbl tbody')?.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.22,1,.36,1)' });
+    return;
+  }
   const id = e.target.closest('button')?.id;
   const picked = () => D().certs.filter(c => S.sel.has(ckey(c)));
   if (id === 'logout') return askLogout();
@@ -685,7 +710,6 @@ root.addEventListener('click', e => {
   else if (id === 'bulkremove') askRemove(picked());
   else if (id === 'bulkrestore') askCancel(picked(), false);
   else if (id === 'selclear') { S.sel.clear(); refreshSel(); }
-  else if (id === 'moreRows') { S.limit = (S.limit || PAGE) + PAGE; drawTable(); }
   else if (id === 'pccopy') pcCopy();
   else if (id === 'run') runNow().catch(fail);
   else if (id === 'mode') toggleMode();
@@ -694,12 +718,12 @@ root.addEventListener('click', e => {
   else if (id === 'more' || id === 'more2') moreSheet();
   else if (id === 'csv') exportCsv();
 });
-root.addEventListener('input', debounce(e => { if (e.target.id === 'q') { S.q = e.target.value; S.limit = PAGE; drawTable(); } }, 220));
+root.addEventListener('input', debounce(e => { if (e.target.id === 'q') { S.q = e.target.value; S.page = 0; drawTable(); } }, 220));
 root.addEventListener('change', e => {
   if (e.target.id === 'ckall') { for (const c of S.list || []) e.target.checked ? S.sel.add(ckey(c)) : S.sel.delete(ckey(c)); return refreshSel(); }
   if (e.target.matches('td.ck input')) { const k = e.target.dataset.k; e.target.checked ? S.sel.add(k) : S.sel.delete(k); return refreshSel(); }
-  if (e.target.id === 'brand') { S.brand = e.target.value; S.sel.clear(); S.limit = PAGE; drawTable(); }
-  if (e.target.id === 'sort') { S.sort = e.target.value; S.limit = PAGE; drawTable(); }
+  if (e.target.id === 'brand') { S.brand = e.target.value; S.sel.clear(); S.page = 0; drawTable(); }
+  if (e.target.id === 'sort') { S.sort = e.target.value; S.page = 0; drawTable(); }
 });
 root.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target, fd = new FormData(f);
@@ -810,7 +834,7 @@ function alertPopup() {
   const ne = bad.filter(c => c._s === 'expired').length;
   openModal(`<h2 class="${ne ? 'tbad' : 'twarn'}">${icon('bell')} ${ne ? `หมดอายุ ${ne} ใบ` : ''}${ne && bad.length - ne ? ' · ' : ''}${bad.length - ne ? `ใกล้หมดอายุ ${bad.length - ne} ใบ` : ''}</h2>
     <p class="mute small">กดที่แถวเพื่อดูรายละเอียด · ใบที่เลิกนำเข้าแล้ว ไปที่เมนู “หมดอายุแล้ว” ติ๊กเลือก แล้วกด “ยกเลิกการนำเข้า” ระบบจะไม่แจ้งเตือนอีก</p>
-    <div class="ptbl">${table(bad, false, 150)}</div>
+    <div class="ptbl">${table(bad.slice(0, 150), false)}</div>
     <div class="mrow sticky"><button class="btn" data-act="list">ไปที่รายการ</button><button class="btn pri" data-close>รับทราบ</button></div>`,
     { rows: bad, acts: { list() { closeModal(); go(ne ? 'expired' : 'soon'); } } }, 'wide');
 }
