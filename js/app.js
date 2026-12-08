@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.6';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.6';
-import { GH, Conflict } from './github.js?v=1.2.6';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.2.7';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.2.7';
+import { GH, Conflict } from './github.js?v=1.2.7';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -71,13 +71,18 @@ const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${P[n] || ''}</sv
 
 // ---------- toast (dark glass pill, optional action such as “เลิกทำ”) ----------
 let toastT;
-function toast(msg, { ms = 4200, act, onAct } = {}) {
+// gone by itself after `ms` (3 s by default, owner's choice): it fades out over the last 0.5 s
+let toastF;
+function toast(msg, { ms = 3000, act, onAct } = {}) {
   let el = $('#toast');
   if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
   el.innerHTML = `<span>${esc(msg)}</span>${act ? `<button type="button">${esc(act)}</button>` : ''}`;
-  el.hidden = false; el.classList.remove('in'); void el.offsetWidth; el.classList.add('in');
-  if (act) $('button', el).onclick = () => { el.hidden = true; onAct(); };
-  clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, act ? Math.max(ms, 7000) : ms);
+  clearTimeout(toastT); clearTimeout(toastF);
+  el.hidden = false; el.classList.toggle('out', false); el.classList.toggle('in', false); void el.offsetWidth; el.classList.add('in');
+  if (act) $('button', el).onclick = () => { clearTimeout(toastT); clearTimeout(toastF); el.hidden = true; onAct(); };
+  const fade = motion() ? 500 : 0;
+  toastF = setTimeout(() => el.classList.add('out'), ms - fade);
+  toastT = setTimeout(() => { el.hidden = true; el.classList.toggle('out', false); }, ms);
 }
 const fail = e => { console.error(e); toast(e.message || String(e), { ms: 6500 }); };
 
