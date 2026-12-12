@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.9';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.9';
-import { GH, Conflict } from './github.js?v=1.3.9';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.4.0';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.4.0';
+import { GH, Conflict } from './github.js?v=1.4.0';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -60,6 +60,7 @@ const P = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
   dl: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+  back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
   bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
   down: '<path d="m6 9 6 6 6-6"/>', tick: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -91,10 +92,11 @@ function toast(msg, { ms = 3000, act, onAct } = {}) {
 const fail = e => { console.error(e); toast(e.message || String(e), { ms: 6500 }); };
 
 // ---------- pop-ups ----------
-let M = null;
+// ปิดได้เฉพาะปุ่มปิด หรือ Esc (เจ้าของสั่ง 2026-12-12: คลิกที่ว่างรอบๆ ไม่ปิด กันปิดพลาด)
+let M = null, Mcur = null;
 function openModal(html, handlers = {}, cls = '') {
   layer.innerHTML = `<div class="ov" data-ov><div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div></div>`;
-  M = handlers;
+  M = handlers; Mcur = { html, handlers, cls };
 }
 function closeModal() {
   const m = M; M = null;
@@ -109,7 +111,7 @@ layer.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { closeModal(); return go(g.dataset.go); }
   const co = e.target.closest('[data-co]'); if (co) { closeModal(); return setCo(co.dataset.co); }
   const tr = e.target.closest('tbody tr[data-i]'); if (tr && M?.rows) { const c = M.rows[+tr.dataset.i]; if (c) return details(c); }
-  if (e.target.matches('[data-ov]') || e.target.closest('[data-close]')) return closeModal();
+  if (e.target.closest('[data-close]')) return closeModal();
   const b = e.target.closest('[data-act]'); if (b && M?.acts?.[b.dataset.act]) M.acts[b.dataset.act](b, e);
   if (e.target.closest('#chkup2')) checkUpdate(true);
 });
@@ -1025,7 +1027,9 @@ document.addEventListener('visibilitychange', () => { if (S.sess && document.vis
 // ---------- file viewer: the copy in the private repo (files/<path>) ----------
 async function openFile(path) {
   const name = path.split('/').pop(), isPdf = /\.pdf$/i.test(name);
-  openModal(`<h2 class="fname">${icon('file')}<span>${esc(name)}</span></h2><div class="viewer"><div class="loading"><span class="dot spin"></span>กำลังเปิดไฟล์…</div></div><div class="mrow"><button class="btn" data-close>ปิด</button></div>`, {}, 'wide');
+  const back = M && Mcur ? Mcur : null;   // เปิดไฟล์จากหน้ารายละเอียด → ปุ่ม "ย้อนกลับ" ไปหน้านั้น
+  openModal(`<h2 class="fname">${icon('file')}<span>${esc(name)}</span></h2><div class="viewer"><div class="loading"><span class="dot spin"></span>กำลังเปิดไฟล์…</div></div><div class="mrow">${back ? `<button class="btn" data-act="back" style="margin-right:auto">${icon('back')}ย้อนกลับ</button>` : ''}<button class="btn" data-close>ปิด</button></div>`,
+    back ? { acts: { back() { openModal(back.html, back.handlers, back.cls); } } } : {}, 'wide');
   try {
     if (S.demo) throw new Error('โหมดตัวอย่าง: ไม่มีไฟล์จริง');
     const bytes = await S.gh.getBytes(S.sess.owner, S.sess.repo, 'files/' + path);
@@ -1034,7 +1038,7 @@ async function openFile(path) {
     const url = URL.createObjectURL(new Blob([bytes], { type }));
     const v = $('.viewer', layer); if (!v) return;
     v.innerHTML = isPdf ? `<iframe src="${url}" title="${esc(name)}"></iframe>` : `<img src="${url}" alt="${esc(name)}">`;
-    $('.mrow', layer).insertAdjacentHTML('afterbegin', `<a class="btn" href="${url}" download="${esc(name)}">${icon('dl')}ดาวน์โหลด</a><a class="btn" href="${url}" target="_blank" rel="noopener">เปิดแท็บใหม่</a>`);
+    $('.mrow [data-close]', layer).insertAdjacentHTML('beforebegin', `<a class="btn" href="${url}" download="${esc(name)}">${icon('dl')}ดาวน์โหลด</a><a class="btn" href="${url}" target="_blank" rel="noopener">เปิดแท็บใหม่</a>`);
   } catch (err) { const v = $('.viewer', layer); if (v) v.innerHTML = `<div class="empty sm"><p>${esc(err.message)}</p></div>`; }
 }
 

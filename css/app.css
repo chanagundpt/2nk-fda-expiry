@@ -27,7 +27,7 @@ html,body{margin:0;min-height:100%;color:var(--txt);font:15px/1.55 "IBM Plex San
 /* the landscape (Mt. Fuji at dusk, owner's photo) sits under a soft veil so text stays easy to read:
    a pale frost veil by day, a deep blue veil by night; the two veils cross-fade (opacity only) */
 body::before,body::after,#root::before{content:"";position:fixed;inset:0;pointer-events:none;transition:opacity 1.1s cubic-bezier(.4,0,.2,1)}
-body::before{z-index:-3;background:#2a3133 url(../img/bg.jpg?v=1.3.9) center 42%/cover no-repeat}
+body::before{z-index:-3;background:#2a3133 url(../img/bg.jpg?v=1.4.0) center 42%/cover no-repeat}
 body::after{z-index:-2;background:linear-gradient(180deg,rgba(238,242,243,.68) 0%,rgba(236,240,241,.55) 45%,rgba(238,242,243,.72) 100%)}
 #root::before{z-index:-1;opacity:0;background:linear-gradient(180deg,rgba(12,16,18,.50) 0%,rgba(12,16,18,.30) 45%,rgba(12,16,18,.55) 100%)}
 [data-mode=dark] body::after{opacity:0}
