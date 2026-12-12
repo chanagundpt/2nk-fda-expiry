@@ -1,13 +1,13 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.5';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.5';
-import { GH, Conflict } from './github.js?v=1.3.5';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.6';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.6';
+import { GH, Conflict } from './github.js?v=1.3.6';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
-const VERIFY_WF = 'verify.yml', VERIFY_PATH = 'data/verified.json';   // ตรวจสถานะกับเว็บ อย. (เบื้องหลัง บน GitHub Actions)
+const VERIFY_WF = 'verify.yml', VERIFY_PATH = 'data/verified.json', VREQ_PATH = 'data/verify-request.json';   // ตรวจสถานะกับเว็บ อย. (คอมออฟฟิศค้น → GitHub Actions ตัดสินผล)
 const rm = matchMedia('(prefers-reduced-motion: reduce)');
 const motion = () => !rm.matches;
 
@@ -311,17 +311,22 @@ function askCancel(certs, on) {
     { acts: { async go(b) { b.disabled = true; b.textContent = 'กำลังบันทึก…'; try { await setCancelled(certs, on); closeModal(); } catch (e) { b.disabled = false; b.textContent = 'ลองอีกครั้ง'; fail(e); } } } });
 }
 
-// ---------- ตรวจสถานะกับ อย. (เบื้องหลัง: workflow verify.yml ของ repo ข้อมูลค้นทีละเลขที่ cosmetica.fda.moph.go.th) ----------
+// ---------- ตรวจสถานะกับ อย. ----------
+// เว็บ อย. ไม่ตอบเครื่องนอกประเทศไทย (ตั้งแต่ 2026-12-12) → หน้าเว็บเขียนเลขที่ลง data/verify-request.json แล้วเปิดคำสั่ง
+// twonk-fda-verify: บนคอมออฟฟิศ (pc/verify.ps1 ค้นเว็บ อย. แล้วส่งผลดิบ data/verify-raw.json) → workflow verify.yml ตัดสินผล
 // อนุมัติ (สถานที่ คงอยู่ หรือ unknown) → "ตรวจสอบแล้ว" · สิ้นอายุ/ยกเลิก → "ยกเลิกการนำเข้า" (verify.py เขียน cancelled.json) · ไม่พบ → อยู่ที่เดิม
 const vPending = c => !!(S.vjob && c.number && S.vjob.numbers.includes(c.number));
 function askVerify(certs) {
   if (!certs.length) return;
   if (S.vjob) return toast('กำลังตรวจชุดก่อนกับ อย. อยู่ รอให้เสร็จก่อน');
+  if (!S.demo && !/Windows/i.test(navigator.userAgent)) {
+    return openModal(`<h2>${icon('pc')} ใช้ได้บนคอมออฟฟิศ</h2><p>เว็บ อย. ไม่ให้เครื่องที่อยู่ต่างประเทศเข้าค้น ระบบจึงให้คอมออฟฟิศ (ที่ติดตั้งสคริปต์ไว้) เป็นตัวค้นแทน — กดจากมือถือไม่ได้</p><p class="mute">เปิดหน้าเว็บนี้บนคอมออฟฟิศ ติ๊กเลือกใบ แล้วกดปุ่มเดียวกัน · ผลตรวจดูได้ทุกเครื่อง</p><div class="mrow"><button class="btn pri" data-close>ตกลง</button></div>`);
+  }
   const ok = certs.filter(c => c.number), no = certs.length - ok.length;
   if (!ok.length) return toast('ใบที่เลือกไม่มีเลขที่ใบรับจดแจ้ง ตรวจกับ อย. ไม่ได้');
   const mins = Math.max(1, Math.ceil(ok.length * 3 / 60));
   openModal(`<h2>${icon('shield')} ตรวจสถานะกับ อย. ${ok.length} ใบ?</h2>
-    <p>ระบบจะค้นเลขที่ทีละใบในเว็บ อย. (ค้นจากเลขที่แจ้ง) <b>เบื้องหลัง</b> — ใช้เวลาราว ${mins} นาที ปิดหน้านี้หรือทำอย่างอื่นต่อได้เลย</p>
+    <p>คอมเครื่องนี้จะค้นเลขที่ทีละใบในเว็บ อย. — ใช้เวลาราว ${mins} นาที · จะมี<b>หน้าต่างเล็ก</b>ขึ้นมา <b>อย่าปิดหน้าต่างนั้นจนกว่าจะเสร็จ</b> (ย่อไว้ได้ ปิดหน้าเว็บได้)</p>
     <ul class="clist"><li><b class="tgood">อนุมัติ + วันหมดอายุตาม อย. ไกลกว่าในไฟล์</b> → ต่ออายุแล้ว ย้ายไป “ตรวจสอบแล้ว” (รอโหลดใบใหม่)</li>
     <li><b class="twarn">อนุมัติ แต่วันหมดอายุเท่ากับในไฟล์</b> → ยังไม่ได้ต่อ อยู่ที่เดิม (ป้าย “อย.: ยังไม่ต่ออายุ”)</li>
     <li><b class="tbad">สิ้นอายุ / ยกเลิก / เพิกถอน</b> → ย้ายไป “ยกเลิกการนำเข้า”</li>
@@ -332,15 +337,19 @@ function askVerify(certs) {
 }
 async function startVerify(certs) {
   const numbers = [...new Set(certs.map(c => c.number))], req = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  if (!S.demo) {
-    const r = await S.gh.req('POST', `/repos/${S.sess.owner}/${S.sess.repo}/actions/workflows/${VERIFY_WF}/dispatches`,
-      { ref: 'main', inputs: { numbers: numbers.join(','), by: S.sess.name || S.sess.u, req } });
-    if (r.status === 403) throw new Error('โทเคนยังไม่มีสิทธิ์ Actions (Read and write) ของ repo ข้อมูล');
-    if (!r.ok) throw new Error('สั่งตรวจกับ อย. ไม่สำเร็จ ' + r.status);
+  const at = new Date().toISOString();
+  if (!S.demo) {   // คำสั่งไปทาง GitHub (คอมอ่านเอง) — ลิงก์ twonk-fda-verify: ไม่พาค่าใดๆ ไป
+    const body = JSON.stringify({ req, by: S.sess.name || S.sess.u, at, numbers }, null, 1) + '\n';
+    for (let i = 0; ; i++) {
+      const cur = await S.gh.getText(S.sess.owner, S.sess.repo, VREQ_PATH);
+      try { await S.gh.putText(S.sess.owner, S.sess.repo, VREQ_PATH, body, cur?.sha, `สั่งตรวจกับ อย. ${numbers.length} ใบ (${S.sess.name || S.sess.u})`); break; }
+      catch (e) { if (!(e instanceof Conflict) || i >= 2) throw e; }
+    }
+    const a = document.createElement('a'); a.href = 'twonk-fda-verify:run'; document.body.appendChild(a); a.click(); a.remove();
   }
-  S.vjob = { req, numbers, at: new Date().toISOString() }; ls.set('fx.vjob', S.vjob);
+  S.vjob = { req, numbers, at }; ls.set('fx.vjob', S.vjob);
   S.sel.clear(); refresh();
-  toast(`กำลังตรวจ ${numbers.length} ใบกับ อย. เบื้องหลัง`);
+  toast(S.demo ? `กำลังตรวจ ${numbers.length} ใบกับ อย.` : 'ถ้าเบราว์เซอร์ถาม ให้กด “เปิด” (ติ๊ก “อนุญาตเสมอ” ได้) · หน้าต่างตรวจจะขึ้นบนคอมเครื่องนี้', { ms: 8000 });
   vPoll();
 }
 let vT;
@@ -357,13 +366,13 @@ function drawProg() {
     document.body.appendChild(el);
   }
   const p = S.vprog?.req === job.req ? S.vprog : null, total = p?.total || job.numbers.length, done = p?.done || 0, n = p?.counts || {};
-  const odd = (n.notfound || 0) + (n.unclear || 0) + (n.error || 0);
+  const odd = (n.notfound || 0) + (n.unclear || 0) + (n.error || 0);   // n.approved = คอมเจอ "อนุมัติ" (ต่อแล้ว/ยังไม่ต่อ ตัดสินตอนบันทึกผล)
   el.classList.toggle('wait', !p);
   $('.vpn', el).textContent = p ? `${done.toLocaleString('en-US')} / ${total.toLocaleString('en-US')} ใบ · ${Math.round(done / total * 100)}%` : `${total.toLocaleString('en-US')} ใบ`;
   $('.vpbar i', el).style.transform = `scaleX(${p ? Math.max(.02, done / total) : 0})`;
-  $('.vps', el).textContent = !p ? 'รอเครื่องเริ่มงาน… (ปิดหน้านี้ได้ ระบบตรวจต่อเอง)'
+  $('.vps', el).textContent = !p ? 'รอคอมออฟฟิศเริ่มงาน… (ถ้าเบราว์เซอร์ถาม ให้กด “เปิด”)'
     : done >= total ? 'ค้นครบแล้ว กำลังบันทึกผล…'
-    : [n.active && `ต่อแล้ว ${n.active}`, n.notrenewed && `ยังไม่ต่อ ${n.notrenewed}`, n.inactive && `ไม่ต่ออายุ ${n.inactive}`, odd && `ไม่ชัด ${odd}`].filter(Boolean).join(' · ') || 'เริ่มค้นแล้ว…';
+    : [n.approved && `อนุมัติ ${n.approved} (รอเทียบวันหมดอายุ)`, n.active && `ต่อแล้ว ${n.active}`, n.notrenewed && `ยังไม่ต่อ ${n.notrenewed}`, n.inactive && `ไม่ต่ออายุ ${n.inactive}`, odd && `ไม่ชัด ${odd}`].filter(Boolean).join(' · ') || 'เริ่มค้นแล้ว…';
 }
 function vPoll() {
   clearInterval(vT); drawProg();
@@ -378,9 +387,11 @@ function vPoll() {
       if (++k % 3 && !(S.vprog?.req === job.req && S.vprog.done >= S.vprog.total)) return;   // result file: every 15 s, or as soon as the search is complete
       const v = await S.gh.getText(S.sess.owner, S.sess.repo, VERIFY_PATH), ver = v ? JSON.parse(v.text) : null;
       if (ver?.last?.req === job.req) { await loadData(); return vDone(vSummary(ver.last.counts)); }
-      const r = await S.gh.req('GET', `/repos/${S.sess.owner}/${S.sess.repo}/actions/workflows/${VERIFY_WF}/runs?event=workflow_dispatch&per_page=1`);
+      if (S.vprog?.req !== job.req && Date.now() - new Date(job.at) > 3 * 6e4)
+        return vDone('คอมออฟฟิศยังไม่เริ่มตรวจ — ยังไม่ได้กด “เปิด” ในเบราว์เซอร์ หรือยังไม่ได้รัน install.bat ใหม่ ลองกดตรวจอีกครั้ง');
+      const r = await S.gh.req('GET', `/repos/${S.sess.owner}/${S.sess.repo}/actions/workflows/${VERIFY_WF}/runs?per_page=1`);
       const run = r.ok ? (await r.json()).workflow_runs?.[0] : null;
-      if (run && run.status === 'completed' && run.conclusion !== 'success' && new Date(run.created_at) >= new Date(job.at) - 6e4) vDone('ตรวจกับ อย. ไม่สำเร็จ (เว็บ อย. อาจไม่ตอบ) ลองใหม่ภายหลัง');
+      if (run && run.status === 'completed' && run.conclusion !== 'success' && new Date(run.created_at) >= new Date(job.at) - 6e4) vDone('บันทึกผลตรวจกับ อย. ไม่สำเร็จ ลองใหม่ภายหลัง');
     } catch (e) { console.warn(e); }
   }, 5000);
 }
@@ -415,7 +426,7 @@ function vNote(c) {
   const v = verOf(c); if (!v) return '';
   const t = { active: `อนุมัติ · สถานที่ ${v.location === 'ไม่ระบุ' ? 'unknown' : v.location} = ต่ออายุแล้ว (วันหมดอายุตาม อย. ไกลกว่าในไฟล์ · รอโหลดใบใหม่มาทับไฟล์เดิม)`,
     notrenewed: 'อนุมัติ แต่วันหมดอายุตาม อย. เท่ากับในไฟล์ = ยังไม่ได้ต่ออายุ', inactive: `${v.status} · สถานที่ ${v.location} = ไม่มีการต่ออายุ`,
-    notfound: 'ไม่พบเลขนี้ในเว็บ อย.', unclear: `${v.status} · สถานที่ ${v.location} — ผลไม่ชัด ควรเปิดดูในเว็บ อย.`, error: 'เว็บ อย. ไม่ตอบ ลองตรวจใหม่' }[v.result] || '';
+    notfound: 'ไม่พบเลขนี้ในเว็บ อย.', unclear: `${v.status} · สถานที่ ${v.location} — ผลไม่ชัด ควรเปิดดูในเว็บ อย.`, error: 'ค้นเว็บ อย. ไม่สำเร็จ ลองตรวจใหม่ (กดจากคอมออฟฟิศ)' }[v.result] || '';
   const exp = v.fda_expiry_text ? ` · <b>หมดอายุตาม อย. ${esc(v.fda_expiry_text)}</b>` : '';
   return `<div class="note ${v.result === 'active' ? 'ver' : v.result === 'inactive' ? '' : 'warn'}">${icon('shield')} ตรวจกับ อย. เมื่อ ${esc(when(v.at))} โดย ${esc(v.by || '-')}: ${esc(t)}${exp}</div>`;
 }
@@ -539,7 +550,7 @@ function bulkBar() {
     ${n ? `<button class="btn sm ghost" id="selclear">ล้างที่เลือก</button>` : ''}
     ${inCancel
       ? `<button class="btn sm pri" id="bulkrestore" ${n ? '' : 'disabled'}>${icon('repeat')}นำกลับมาตรวจ${n ? ` (${n})` : ''}</button>`
-      : `${S.view === 'expired' || S.view === 'soon' ? `<button class="btn sm ver" id="bulkverify" ${n ? '' : 'disabled'} title="ค้นเลขที่ในเว็บ อย. เบื้องหลัง: คงอยู่ → ตรวจสอบแล้ว · สิ้นอายุ/ยกเลิก → ยกเลิกการนำเข้า">${icon('shield')}ตรวจสถานะการต่อใบรับจดแจ้ง${n ? ` (${n})` : ''}</button>` : ''}<button class="btn sm danger" id="bulkcancel" ${n ? '' : 'disabled'}>${icon('ban')}ยกเลิกการนำเข้า${n ? ` (${n})` : ''}</button>`}
+      : `${S.view === 'expired' || S.view === 'soon' ? `<button class="btn sm ver" id="bulkverify" ${n ? '' : 'disabled'} title="คอมออฟฟิศค้นเลขที่ในเว็บ อย.: ต่ออายุแล้ว → ตรวจสอบแล้ว · สิ้นอายุ/ยกเลิก → ยกเลิกการนำเข้า">${icon('shield')}ตรวจสถานะการต่อใบรับจดแจ้ง${n ? ` (${n})` : ''}</button>` : ''}<button class="btn sm danger" id="bulkcancel" ${n ? '' : 'disabled'}>${icon('ban')}ยกเลิกการนำเข้า${n ? ` (${n})` : ''}</button>`}
     <button class="btn sm ghost" id="bulkremove" ${n ? '' : 'disabled'} title="ลบออกจากระบบ (ไม่ได้ลบไฟล์)">${icon('trash')}ลบ${n ? ` (${n})` : ''}</button>
   </div>`;
 }
