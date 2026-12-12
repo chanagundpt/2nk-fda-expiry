@@ -86,4 +86,5 @@
 - `startVerify`: เขียน `data/verify-request.json` (req/by/at/numbers) ใน repo ข้อมูล แล้วเปิด `twonk-fda-verify:run` (ลิงก์ไม่พาค่าใดๆ) → `pc/verify.ps1` ค้นแล้วส่ง `data/verify-raw.json` → `verify.yml` ตัดสินผล
 - `vPoll`: ไม่มี progress ของ req นี้ใน 3 นาที → แจ้ง "คอมออฟฟิศยังไม่เริ่มตรวจ" · หลอดโหลดแสดง `approved` (อนุมัติ รอเทียบวันหมดอายุ) ที่คอมนับคร่าวๆ
 - ทดสอบโหมดจริงได้ด้วย Playwright: ใส่ `fx.session` ใน localStorage + route `api.github.com` อ่านไฟล์จาก repo ข้อมูลในเครื่อง, UA Windows
-
+- เมนู "ประวัติการต่ออายุ" (`history`, v1.3.9): `viewHistory`/`historyList` อ่าน `S.ver.history` ค้นได้ (`#hq`: ชื่อ/แบรนด์/เลขที่ ตัวเลขล้วนก็ได้) กดรายการ → `details` ของใบปัจจุบัน (จับด้วยเลขที่)
+- `verOf` (และ `verified_status` ใน scan.py): มีไฟล์ใหม่ (md5 ไม่อยู่ในผลตรวจ) ที่วันหมดอายุไกลกว่าตอนตรวจ = อัปเดตแล้ว แม้ไฟล์เก่ายังอยู่ (เจ้าของบันทึกใบใหม่เป็นชื่อไฟล์ต่าง) · scan.py รวมหลายไฟล์เลขเดียวกันโดยใช้ไฟล์ที่วันหมดอายุไกลสุด

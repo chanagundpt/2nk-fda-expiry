@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.8';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.8';
-import { GH, Conflict } from './github.js?v=1.3.8';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.9';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.9';
+import { GH, Conflict } from './github.js?v=1.3.9';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -23,7 +23,8 @@ const VIEWS = {
   all: { t: 'ใบรับจดแจ้งทั้งหมด', ic: 'list', d: 'ทุกใบที่ยังตรวจอยู่ (ไม่รวมที่ยกเลิกการนำเข้า)' },
   expired: { t: 'หมดอายุแล้ว', ic: 'x', d: 'เลยวันที่ “ให้ใช้ได้จนถึง” แล้ว' },
   soon: { t: 'ใกล้หมดอายุ', ic: 'clock', d: 'จะหมดอายุภายในจำนวนวันที่ตั้งไว้' },
-  verified: { t: 'ตรวจสอบแล้ว', ic: 'shield', d: 'ตรวจกับเว็บ อย. แล้ว: สถานะ “อนุมัติ” และวันหมดอายุตาม อย. ไกลกว่าในไฟล์ = ต่ออายุแล้ว แต่ยังไม่ได้โหลดใบใหม่มา · เอาใบใหม่ทับไฟล์เดิมแล้วกด “update FDA” ใบจะกลับไปแยกตามวันหมดอายุเอง และเก็บไว้ในประวัติด้านล่าง' },
+  verified: { t: 'ตรวจสอบแล้ว', ic: 'shield', d: 'ตรวจกับเว็บ อย. แล้ว: สถานะ “อนุมัติ” และวันหมดอายุตาม อย. ไกลกว่าในไฟล์ = ต่ออายุแล้ว แต่ยังไม่ได้โหลดใบใหม่มา · เอาใบใหม่ทับไฟล์เดิมแล้วกด “update FDA” ใบจะกลับไปแยกตามวันหมดอายุเอง และขึ้นในเมนู “ประวัติการต่ออายุ”' },
+  history: { t: 'ประวัติการต่ออายุ', ic: 'repeat', d: 'ใบที่ตรวจกับ อย. แล้วว่าต่ออายุแล้ว และโหลดใบใหม่มาแทนแล้ว · กดที่รายการเพื่อดูใบปัจจุบัน' },
   ok: { t: 'ยังใช้ได้', ic: 'check', d: 'ยังไม่หมดอายุ' },
   review: { t: 'ต้องตรวจสอบ', ic: 'eye', d: 'อ่านข้อมูลจากไฟล์ได้ไม่ครบ หรือไฟล์ไม่ใช่ใบรับจดแจ้ง ควรเปิดไฟล์ดูอีกครั้ง' },
   cancelled: { t: 'ยกเลิกการนำเข้า', ic: 'ban', d: 'ไม่ตรวจวันหมดอายุและไม่แจ้งเตือน · ติ๊กเลือกแล้วกด “นำกลับมาตรวจ” ได้ทุกเมื่อ' },
@@ -135,7 +136,13 @@ const entryMatches = (k, e, number, fl) => (number && k === number) || fl.some(x
 const markOf = (items, number, fl) => { for (const [k, e] of Object.entries(items || {})) if (entryMatches(k, e, number, fl)) return e; return null; };
 const canOf = c => markOf(S.cancel.items, c.number, c.files);
 // FDA result for this certificate, as long as its file is still the one that was checked (new file = new certificate)
-const verOf = c => { const v = c.number && S.ver.items?.[c.number]; return v && (!v.md5s?.length || c.files.some(f => v.md5s.includes(f.md5))) ? v : null; };
+// ผลตรวจ อย. ยังใช้กับใบนี้ไหม: ไฟล์เดิมยังอยู่ และไม่มีไฟล์ใบใหม่ที่วันหมดอายุไกลกว่าตอนตรวจ (เหมือน verified_status ใน scan.py)
+const verOf = c => {
+  const v = c.number && S.ver.items?.[c.number]; if (!v) return null;
+  if (!v.md5s?.length) return v;
+  const newer = c.files.some(f => f.md5 && !v.md5s.includes(f.md5)) && v.expiry && c.expiry && c.expiry > v.expiry;
+  return !newer && c.files.some(f => v.md5s.includes(f.md5)) ? v : null;
+};
 const md5sOf = x => (x.files ? x.files.map(f => f.md5) : [x.md5]).filter(Boolean);
 function coOf(c) {
   const imp = c.importer || c.holder || '';
@@ -174,6 +181,7 @@ function counts(list = certsInCo()) {
   const n = { all: 0, expired: 0, soon: 0, verified: 0, ok: 0, unknown: 0, review: 0, cancelled: 0 };
   for (const c of list) { if (c._s !== 'cancelled') n.all++; n[c._s]++; if (needsReview(c)) n.review++; }
   n.other = (D().other_files || []).length;
+  n.history = (S.ver.history || []).length;
   return n;
 }
 const inView = (c, v) => v === 'all' ? c._s !== 'cancelled' : v === 'review' ? needsReview(c) : c._s === v;
@@ -437,14 +445,23 @@ function vNote(c) {
   const exp = v.fda_expiry_text ? ` · <b>หมดอายุตาม อย. ${esc(v.fda_expiry_text)}</b>` : '';
   return `<div class="note ${v.result === 'active' ? 'ver' : v.result === 'inactive' ? '' : 'warn'}">${icon('shield')} ตรวจกับ อย. เมื่อ ${esc(when(v.at))} โดย ${esc(v.by || '-')}: ${esc(t)}${exp}</div>`;
 }
-function historyBox() {
+// เมนู "ประวัติการต่ออายุ": ใบที่ตรวจกับ อย. แล้ว → โหลดใบใหม่มาแทนแล้ว (data/verified.json history) · ค้นหาได้ · กดเพื่อเปิดใบปัจจุบัน
+function viewHistory() {
   const h = S.ver.history || [];
-  return `<section class="card rv"><div class="ch2"><h3>ประวัติ: ตรวจแล้ว → อัปเดตไฟล์ใหม่แล้ว</h3><span class="mute small">${h.length} ใบ</span></div>
-    ${h.length ? `<ul class="hlist">${h.map(x => `<li><div><b>${esc(x.name || '-')}</b><small>${esc(x.brand || '')}${x.number ? ` · ${cpNo(x.number)}` : ''}</small></div>
+  return `${head(VIEWS.history.t, VIEWS.history.d)}
+  <section class="card rv">
+    <div class="ch2"><label class="search">${icon('search')}<input id="hq" type="search" placeholder="ค้นหา ชื่อสินค้า / เลขที่ / แบรนด์" value="${esc(S.hq || '')}"></label><span class="mute small nowrap">ทั้งหมด ${h.length} ใบ</span></div>
+    <div id="hbox">${historyList()}</div></section>`;
+}
+function historyList() {
+  const all = S.ver.history || [], q = (S.hq || '').trim().toLowerCase(), qd = q.replace(/\D/g, '');
+  const h = !q ? all : all.filter(x => `${x.name || ''} ${x.brand || ''} ${x.number || ''}`.toLowerCase().includes(q) || (qd.length >= 4 && (x.number || '').replace(/\D/g, '').includes(qd)));
+  if (!all.length) return `<div class="empty sm">${icon('clock')}<p>ยังไม่มี — เมื่อเอาใบใหม่ทับไฟล์ของใบที่ “ตรวจสอบแล้ว” แล้วกด “update FDA” ใบนั้นจะขึ้นที่นี่</p></div>`;
+  if (!h.length) return `<div class="empty sm">${icon('search')}<p>ไม่พบ “${esc(S.hq)}”</p></div>`;
+  return `${q ? `<p class="mute small">พบ ${h.length} ใบ</p>` : ''}<ul class="hlist">${h.map(x => `<li${x.number ? ` data-hnum="${esc(x.number)}" class="go"` : ''}><div><b>${esc(x.name || '-')}</b><small>${esc(x.brand || '')}${x.number ? ` · ${cpNo(x.number)}` : ''}</small></div>
       <div class="hmeta"><span>${icon('shield')}ตรวจกับ อย. ${esc(dL((x.checked_at || '').slice(0, 10)))}${x.checked_by ? ` · ${esc(x.checked_by)}` : ''}</span>
       <span>${icon('repeat')}อัปเดตไฟล์ ${esc(dL((x.updated_at || '').slice(0, 10)))}</span>
-      <span class="mono">${esc(dL(x.old_expiry) || '-')} → <b>${esc(dL(x.new_expiry) || '-')}</b></span></div></li>`).join('')}</ul>`
-      : `<div class="empty sm">${icon('clock')}<p>ยังไม่มี — เมื่อเอาใบใหม่ทับไฟล์ของใบที่ “ตรวจสอบแล้ว” แล้วกด “update FDA” ใบนั้นจะขึ้นที่นี่</p></div>`}</section>`;
+      <span class="mono">${esc(dL(x.old_expiry) || '-')} → <b>${esc(dL(x.new_expiry) || '-')}</b></span></div></li>`).join('')}</ul>`;
 }
 
 // ---------- small pieces ----------
@@ -580,7 +597,7 @@ function details(c) {
 }
 
 // ---------- shell ----------
-const navItems = () => ['home', 'all', 'expired', 'soon', 'verified', 'ok', 'review', 'cancelled', 'other', ...(canEdit() ? ['settings'] : [])];
+const navItems = () => ['home', 'all', 'expired', 'soon', 'verified', 'history', 'ok', 'review', 'cancelled', 'other', ...(canEdit() ? ['settings'] : [])];
 const BNAV = [['home', 'ภาพรวม'], ['expired', 'หมดอายุ'], ['soon', 'ใกล้หมด'], ['all', 'ทั้งหมด']];
 function verBox(id) {
   return `<div class="verbox"><div><b>v${VERSION}</b><small>อัปเดต ${BUILT ? esc(when(BUILT)) : '-'}</small></div><button class="btn sm ghost" id="${id}" title="ตรวจสอบว่ามีเวอร์ชันใหม่หรือไม่">${icon('up')}<span>ตรวจสอบอัปเดต</span></button></div>`;
@@ -659,7 +676,7 @@ let navTok = 0;
 function go(view) {
   if (!VIEWS[view] || (view === 'settings' && !canEdit())) view = 'home';
   if (view === S.view) { if ($('#view')?.childElementCount) return; }
-  S.view = view; ls.set('fx.view', view); S.sel.clear(); S.q = ''; S.page = 0;
+  S.view = view; ls.set('fx.view', view); S.sel.clear(); S.q = ''; S.hq = ''; S.page = 0;
   updateShell(true); swap();
 }
 function setCo(co) {
@@ -680,7 +697,7 @@ function swap() {
 function drawView(animate) {
   const v = $('#view'); if (!v) return;
   const tw = $('.tw', v), keep = !animate && tw ? { x: tw.scrollLeft, y: tw.scrollTop } : null;
-  const fn = { home: viewHome, other: viewOther, settings: viewSettings }[S.view] || viewList;
+  const fn = { home: viewHome, other: viewOther, history: viewHistory, settings: viewSettings }[S.view] || viewList;
   v.innerHTML = fn();
   if (keep) { const t = $('.tw', v); if (t) { t.scrollLeft = keep.x; t.scrollTop = keep.y; } }
   glide($('#mco'), 'mco', animate);
@@ -828,7 +845,7 @@ function viewList() {
   </div>
   <div class="count" id="cnt">${countText(list)}</div>
   <div class="card rv tcard" id="tbl">${table(list, canEdit(), clampPage(list))}</div>
-  ${S.view === 'verified' ? historyBox() : ''}`;
+`;
 }
 const countText = list => `แสดง ${list.length.toLocaleString('en-US')} ใบ${S.brand ? ` · แบรนด์ ${esc(S.brand)}` : ''}${S.co ? ` · ${esc(CO_SHORT[S.co])}` : ''} · กดที่แถวเพื่อดูรายละเอียด`;
 const clampPage = list => (S.page = Math.max(0, Math.min(S.page || 0, Math.ceil(list.length / PAGE) - 1)));
@@ -889,6 +906,7 @@ root.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) return go(g.dataset.go);
   const co = e.target.closest('[data-co]'); if (co) return setCo(co.dataset.co);
   const br = e.target.closest('[data-brand]'); if (br) { S.brand = br.dataset.brand; return go('expired'); }
+  const hl = e.target.closest('.hlist li[data-hnum]'); if (hl) { const c = D().certs.find(x => x.number === hl.dataset.hnum); if (c) details(c); else toast('ไม่พบใบนี้ในระบบแล้ว'); return; }
   const li = e.target.closest('.ulist li[data-key]'); if (li) { const c = D().certs.find(x => ckey(x) === li.dataset.key); if (c) details(c); return; }
   const rmf = e.target.closest('[data-rmfile]'); if (rmf) return askRemove([{ path: rmf.dataset.rmfile, md5: rmf.dataset.md5 }]);
   const rst = e.target.closest('[data-restore]'); if (rst) { const k = rst.dataset.restore; return setRemoved([{ ...S.removed.items[k], _key: k }], false).catch(fail); }
@@ -918,7 +936,7 @@ root.addEventListener('click', e => {
   else if (id === 'more' || id === 'more2') moreSheet();
   else if (id === 'csv') exportCsv();
 });
-root.addEventListener('input', debounce(e => { if (e.target.id === 'q') { S.q = e.target.value; S.page = 0; drawTable(); } }, 220));
+root.addEventListener('input', debounce(e => { if (e.target.id === 'hq') { S.hq = e.target.value; const b = $('#hbox'); if (b) b.innerHTML = historyList(); return; } if (e.target.id === 'q') { S.q = e.target.value; S.page = 0; drawTable(); } }, 220));
 root.addEventListener('change', e => {
   if (e.target.id === 'ckall') { for (const c of pageRows()) e.target.checked ? S.sel.add(ckey(c)) : S.sel.delete(ckey(c)); return refreshSel(); }
   if (e.target.matches('td.ck input')) { const k = e.target.dataset.k; e.target.checked ? S.sel.add(k) : S.sel.delete(k); return refreshSel(); }
