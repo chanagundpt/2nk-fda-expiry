@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.6';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.6';
-import { GH, Conflict } from './github.js?v=1.3.6';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.7';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.7';
+import { GH, Conflict } from './github.js?v=1.3.7';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -326,7 +326,7 @@ function askVerify(certs) {
   if (!ok.length) return toast('ใบที่เลือกไม่มีเลขที่ใบรับจดแจ้ง ตรวจกับ อย. ไม่ได้');
   const mins = Math.max(1, Math.ceil(ok.length * 3 / 60));
   openModal(`<h2>${icon('shield')} ตรวจสถานะกับ อย. ${ok.length} ใบ?</h2>
-    <p>คอมเครื่องนี้จะค้นเลขที่ทีละใบในเว็บ อย. — ใช้เวลาราว ${mins} นาที · จะมี<b>หน้าต่างเล็ก</b>ขึ้นมา <b>อย่าปิดหน้าต่างนั้นจนกว่าจะเสร็จ</b> (ย่อไว้ได้ ปิดหน้าเว็บได้)</p>
+    <p>คอมเครื่องนี้จะค้นเลขที่ทีละใบในเว็บ อย. <b>เบื้องหลัง (ไม่มีหน้าต่าง)</b> — ใช้เวลาราว ${mins} นาที · ปิดหน้าเว็บได้ แต่<b>อย่าปิดหรือพักเครื่อง</b>จนกว่าจะเสร็จ</p>
     <ul class="clist"><li><b class="tgood">อนุมัติ + วันหมดอายุตาม อย. ไกลกว่าในไฟล์</b> → ต่ออายุแล้ว ย้ายไป “ตรวจสอบแล้ว” (รอโหลดใบใหม่)</li>
     <li><b class="twarn">อนุมัติ แต่วันหมดอายุเท่ากับในไฟล์</b> → ยังไม่ได้ต่อ อยู่ที่เดิม (ป้าย “อย.: ยังไม่ต่ออายุ”)</li>
     <li><b class="tbad">สิ้นอายุ / ยกเลิก / เพิกถอน</b> → ย้ายไป “ยกเลิกการนำเข้า”</li>
@@ -349,11 +349,11 @@ async function startVerify(certs) {
   }
   S.vjob = { req, numbers, at }; ls.set('fx.vjob', S.vjob);
   S.sel.clear(); refresh();
-  toast(S.demo ? `กำลังตรวจ ${numbers.length} ใบกับ อย.` : 'ถ้าเบราว์เซอร์ถาม ให้กด “เปิด” (ติ๊ก “อนุญาตเสมอ” ได้) · หน้าต่างตรวจจะขึ้นบนคอมเครื่องนี้', { ms: 8000 });
+  toast(S.demo ? `กำลังตรวจ ${numbers.length} ใบกับ อย.` : 'ถ้าเบราว์เซอร์ถาม ให้กด “เปิด” (ติ๊ก “อนุญาตเสมอ” ได้) · คอมจะตรวจเบื้องหลัง ดูความคืบหน้าที่แถบด้านล่าง', { ms: 8000 });
   vPoll();
 }
 let vT;
-function vDone(msg) { clearInterval(vT); S.vjob = null; S.vprog = null; ls.set('fx.vjob', null); drawProg(); refresh(); if (msg) toast(msg); }
+function vDone(msg, ms) { clearInterval(vT); S.vjob = null; S.vprog = null; ls.set('fx.vjob', null); drawProg(); refresh(); if (msg) toast(msg, { ms }); }
 // progress bar while the FDA check runs: verify.py writes progress.json on the "verify-progress" branch every ~8 s
 // (a floating glass panel outside #root, so page changes don't remove it)
 function drawProg() {
@@ -384,6 +384,7 @@ function vPoll() {
     try {
       const pr = await S.gh.getText(S.sess.owner, S.sess.repo, 'progress.json', 'verify-progress').catch(() => null);
       if (pr) { S.vprog = JSON.parse(pr.text); drawProg(); }
+      if (S.vprog?.req === job.req && S.vprog.error) return vDone('คอมออฟฟิศตรวจไม่สำเร็จ: ' + S.vprog.error, 9000);
       if (++k % 3 && !(S.vprog?.req === job.req && S.vprog.done >= S.vprog.total)) return;   // result file: every 15 s, or as soon as the search is complete
       const v = await S.gh.getText(S.sess.owner, S.sess.repo, VERIFY_PATH), ver = v ? JSON.parse(v.text) : null;
       if (ver?.last?.req === job.req) { await loadData(); return vDone(vSummary(ver.last.counts)); }
