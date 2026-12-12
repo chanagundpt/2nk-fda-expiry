@@ -1,9 +1,9 @@
 // App shell: left menu (bottom bar on phones) + top bar + one view at a time.
 // Views: home (overview), the certificate lists (one per status), other files, settings.
 // The shell is drawn once; changing page only swaps the view, so the menu highlight can glide and the page can fade.
-import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.7';
-import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.7';
-import { GH, Conflict } from './github.js?v=1.3.7';
+import { VERSION, BUILT, $, esc, today, dayDiff, dL, when, ago, download, debounce, ls } from './util.js?v=1.3.8';
+import { loadAuth, getSession, login, logout, makeUser, saveAuth, connOf, guessPages, passwordProblem } from './auth.js?v=1.3.8';
+import { GH, Conflict } from './github.js?v=1.3.8';
 
 const root = $('#root'), layer = $('#layer');
 const WF = 'check.yml', CANCEL_PATH = 'data/cancelled.json', REMOVE_PATH = 'data/removed.json';
@@ -240,12 +240,18 @@ function pcCopy() {
     return openModal(`<h2>${icon('pc')} ใช้ได้บนคอมออฟฟิศ</h2><p>ปุ่มนี้สั่งคอมออฟฟิศ (ที่ติดตั้งสคริปต์ไว้) ให้คัดลอกสำเนาจากโฟลเดอร์ Dropbox ในเครื่อง แล้วส่งขึ้นระบบ — กดจากมือถือไม่ได้</p><p class="mute">เปิดหน้าเว็บนี้บนคอมออฟฟิศแล้วกดปุ่มเดียวกัน</p><div class="mrow"><button class="btn pri" data-close>ตกลง</button></div>`);
   }
   const a = document.createElement('a'); a.href = 'twonk-fda-sync:run'; document.body.appendChild(a); a.click(); a.remove();
-  toast('ถ้าเบราว์เซอร์ถาม ให้กด “เปิด” (ติ๊ก “อนุญาตเสมอ” ได้) · จะมีหน้าต่างคัดลอกขึ้นมาสักครู่', { ms: 7000 });
+  toast('ถ้าเบราว์เซอร์ถาม ให้กด “เปิด” (ติ๊ก “อนุญาตเสมอ” ได้) · คอมจะคัดลอกเบื้องหลัง (ไม่มีหน้าต่าง)', { ms: 7000 });
   const t0 = Date.now(), before = S.pcAt;
   S.pcWait = true; updateShell(false);
   clearInterval(pollT);
   pollT = setInterval(async () => {
     await loadRun();
+    // sync.ps1 (เบื้องหลัง) แจ้งผลที่ sync-status.json บน branch verify-progress: ผิดพลาด / ไม่มีไฟล์ใหม่ → บอกทันที ไม่ต้องรอ 4 นาที
+    const st = await S.gh.getText(S.sess.owner, S.sess.repo, 'sync-status.json', 'verify-progress').then(x => x && JSON.parse(x.text)).catch(() => null);
+    if (st && new Date(st.at) >= t0 - 1e4 && (!st.ok || !st.changed)) {
+      clearInterval(pollT); S.pcWait = false; updateShell(false); drawStatus();
+      return toast(!st.ok ? 'คัดลอกจากคอมไม่สำเร็จ: ' + (st.msg || 'ดู sync.log ในคอม') : st.msg || 'คอมคัดลอกแล้ว — ไม่มีไฟล์ใหม่หรือไฟล์ที่แก้ใน Dropbox', { ms: 9000 });
+    }
     const got = S.pcAt && S.pcAt !== before;
     const checked = got && S.run && S.run.status === 'completed' && new Date(S.run.created_at) >= new Date(S.pcAt);
     if (checked) { clearInterval(pollT); S.pcWait = false; await loadData().catch(fail); refresh(); toast('ได้ไฟล์ใหม่จากคอมและตรวจเสร็จแล้ว'); return; }
